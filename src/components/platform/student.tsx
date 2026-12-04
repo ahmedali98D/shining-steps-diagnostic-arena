@@ -38,7 +38,7 @@ export default function StudentHome({
   onSignOut,
 }: {
   me: Me;
-  onStart: (mode: "FULL" | Skill) => void;
+  onStart: (mode: "FULL" | Skill, startLevel?: number) => void;
   onOpenAttempt: (id: string) => void;
   onSignOut: () => void;
 }) {
@@ -110,10 +110,40 @@ export default function StudentHome({
               <SectionTitle kicker="Your mission" title="Climb the Fluency Ladder" />
               <Ladder current={overall ?? 0} compact />
               <div className="mt-3 flex flex-wrap gap-3">
-                <BigButton onClick={() => onStart("FULL")} color={C.coral}>
+                <BigButton onClick={() => onStart("FULL", 3)} color={C.coral}>
                   <Rocket size={20} /> {fluency === null ? "Start my first full diagnostic" : "New full diagnostic"}
                 </BigButton>
               </div>
+              {fluency === null && (
+                <div className="mt-3 rounded-2xl p-3" style={{ background: "#FDF6EA", border: `1px dashed ${C.line}` }}>
+                  <div className="text-xs font-extrabold" style={{ color: C.soft }}>
+                    First time? Pick the step that feels right. The ladder will still move you up or down to find your true level.
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button
+                      onClick={() => onStart("FULL", 0)}
+                      className="rounded-xl border-2 px-3 py-2 text-sm font-extrabold transition-all hover:scale-105"
+                      style={{ borderColor: C.coral, color: C.coral, background: `${C.coral}0F` }}
+                    >
+                      I am just starting
+                    </button>
+                    <button
+                      onClick={() => onStart("FULL", 3)}
+                      className="rounded-xl border-2 px-3 py-2 text-sm font-extrabold transition-all hover:scale-105"
+                      style={{ borderColor: C.teal, color: C.teal, background: `${C.teal}0F` }}
+                    >
+                      I know some English
+                    </button>
+                    <button
+                      onClick={() => onStart("FULL", 6)}
+                      className="rounded-xl border-2 px-3 py-2 text-sm font-extrabold transition-all hover:scale-105"
+                      style={{ borderColor: C.violet, color: C.violet, background: `${C.violet}0F` }}
+                    >
+                      I know English well
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="mt-3 flex flex-wrap gap-2">
                 {SYSTEM_SKILLS.map((s) => (
                   <button

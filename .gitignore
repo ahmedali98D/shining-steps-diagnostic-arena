@@ -67,3 +67,6 @@ server.log
 Caddyfile
 .env*
 assets_raw/
+
+# user uploads (books, MOA, certificates): never commit
+upload/

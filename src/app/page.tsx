@@ -29,6 +29,7 @@ export default function Home() {
   const [stats, setStats] = useState<PublicStats | null>(null);
   const [activeAttemptId, setActiveAttemptId] = useState<string | null>(null);
   const [runMode, setRunMode] = useState<"FULL" | "reading" | "listening" | "writing" | "speaking">("FULL");
+  const [runStartLevel, setRunStartLevel] = useState<number | null>(null);
   const [runKey, setRunKey] = useState(0);
 
   const refreshMe = useCallback(async () => {
@@ -86,8 +87,9 @@ export default function Home() {
       me.user.role === "STUDENT" ? (
         <StudentHome
           me={me}
-          onStart={(mode) => {
+          onStart={(mode, startLevel) => {
             setRunMode(mode);
+            setRunStartLevel(startLevel ?? null);
             setRunKey((k) => k + 1);
             go("assessment");
           }}
@@ -108,6 +110,7 @@ export default function Home() {
       <Runner
         key={runKey}
         mode={runMode}
+        startLevel={runStartLevel}
         onFinish={(id) => {
           setActiveAttemptId(id);
           refreshMe();
@@ -125,6 +128,7 @@ export default function Home() {
         onGoHome={roleHome}
         onRetake={(mode) => {
           setRunMode(mode);
+          setRunStartLevel(null);
           setRunKey((k) => k + 1);
           go("assessment");
         }}

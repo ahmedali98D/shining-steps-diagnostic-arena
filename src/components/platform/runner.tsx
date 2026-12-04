@@ -26,6 +26,7 @@ export interface RunnerQuestion {
 
 interface Props {
   mode: "FULL" | Skill;
+  startLevel?: number | null;
   onFinish: (attemptId: string) => void;
   onExit: () => void;
 }
@@ -199,7 +200,7 @@ function VisualFigure({ v }: { v: QVisual }) {
   return null;
 }
 
-export default function Runner({ mode, onFinish, onExit }: Props) {
+export default function Runner({ mode, startLevel, onFinish, onExit }: Props) {
   const [loading, setLoading] = useState(true);
   const [attemptId, setAttemptId] = useState("");
   const [question, setQuestion] = useState<RunnerQuestion | null>(null);
@@ -245,7 +246,7 @@ export default function Runner({ mode, onFinish, onExit }: Props) {
       capMinutes: number;
       targetQuestions: number;
       bigTaskVariant?: number;
-    }>("/api/assessment/start", { mode });
+    }>("/api/assessment/start", { mode, startLevel: startLevel ?? undefined });
     if (!res.ok || !res.data) {
       setError(res.error || "Could not start the assessment");
       setLoading(false);

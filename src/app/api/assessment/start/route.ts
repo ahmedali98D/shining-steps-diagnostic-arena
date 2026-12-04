@@ -21,6 +21,13 @@ export async function POST(req: NextRequest) {
     // Accept any letter case; canonical modes are "FULL" and the lowercase skills.
     const mode: Mode = lower === "full" ? "FULL" : SKILLS.includes(lower as never) ? (lower as Mode) : "FULL";
 
+    // First-timer start hint: the student (or parent) picked a starting step on
+    // the home screen. It only applies when no completed FULL attempt exists,
+    // and the adaptive walk still corrects it immediately, so it changes the
+    // experience, never the result.
+    const startHintRaw = Number(body.startLevel);
+    const startHint = Number.isFinite(startHintRaw) ? Math.max(0, Math.min(8, Math.round(startHintRaw))) : null;
+
     // Resume an in-progress attempt of the same mode if one exists
     const existing = await db.attempt.findFirst({
       where: { studentId: user.id, mode, status: "IN_PROGRESS" },
@@ -59,6 +66,10 @@ export async function POST(req: NextRequest) {
       } catch {
         lastPlacements = undefined;
       }
+    }
+    if (!lastFull && startHint !== null) {
+      // True first attempt: honor the student's chosen starting step.
+      lastPlacements = { reading: startHint, listening: startHint, writing: startHint };
     }
 
     // Anti-repeat memory: every question served across the student's recent
