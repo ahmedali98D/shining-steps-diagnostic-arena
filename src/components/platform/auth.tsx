@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { GraduationCap, KeyRound, UserPlus } from "lucide-react";
-import { BigButton, Card, C, Chip, Mascot, api } from "./kit";
+import { BigButton, Card, C, Mascot, api } from "./kit";
 
 export default function AuthView({ onAuthed, goHome }: { onAuthed: () => void; goHome: () => void }) {
   const [tab, setTab] = useState<"login" | "signup">("login");
@@ -27,12 +27,6 @@ export default function AuthView({ onAuthed, goHome }: { onAuthed: () => void; g
       onAuthed();
       window.location.hash = r === "TEACHER" ? "#/teacher" : r === "ADMIN" ? "#/center" : "#/student";
     } else setError(res.error || "Something went wrong");
-  };
-
-  const fillDemo = (who: "student" | "teacher" | "admin") => {
-    setTab("login");
-    setEmail(`${who}@shiningsteps.app`);
-    setPassword(who === "student" ? "Student2026!" : who === "teacher" ? "Teacher2026!" : "Center2026!");
   };
 
   return (
@@ -85,18 +79,6 @@ export default function AuthView({ onAuthed, goHome }: { onAuthed: () => void; g
           <BigButton onClick={submit} disabled={busy} color={C.teal}>
             <KeyRound size={20} /> {busy ? "One moment..." : tab === "login" ? "Sign in" : "Create my account"}
           </BigButton>
-        </div>
-      </Card>
-
-      <Card className="mt-4 p-4">
-        <div className="text-center text-xs font-extrabold" style={{ color: C.soft }}>Explore instantly with a demo account:</div>
-        <div className="mt-2 flex flex-wrap justify-center gap-2">
-          <button onClick={() => fillDemo("student")} className="rounded-xl px-3 py-2 text-xs font-extrabold" style={{ background: "#E4F2EE", color: C.teal }}>Demo student</button>
-          <button onClick={() => fillDemo("teacher")} className="rounded-xl px-3 py-2 text-xs font-extrabold" style={{ background: "#EFE9F7", color: C.violet }}>Demo teacher</button>
-          <button onClick={() => fillDemo("admin")} className="rounded-xl px-3 py-2 text-xs font-extrabold" style={{ background: "#FFF3D6", color: "#B25E02" }}>Demo center admin</button>
-        </div>
-        <div className="mt-2 text-center">
-          <Chip color={C.coral}>Passwords: Student2026! / Teacher2026! / Center2026!</Chip>
         </div>
       </Card>
 
