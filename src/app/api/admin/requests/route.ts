@@ -4,15 +4,16 @@ import { requireRole } from "@/lib/session";
 import { ok, fail, handleError } from "@/lib/api";
 
 // Communication hub: the Sole Admin sends two kinds of requests to a student
-// (feedback about their class, and session booking) and reads everything that
-// comes back, including confidential teacher-change reasons. Teachers have no
-// endpoint that reaches any of this data.
+// (feedback about their class, and an invitation to book classes) and reads
+// everything that comes back: feedback answers, the classes students booked,
+// and confidential teacher-change reasons. Teachers have no endpoint that
+// reaches any of this data.
 
 export async function GET() {
   try {
     await requireRole("ADMIN");
 
-    const [feedback, sessions, changes] = await Promise.all([
+    const [feedback, sessions, changes, bookings] = await Promise.all([
       db.feedbackRequest.findMany({
         orderBy: { createdAt: "desc" },
         take: 60,
@@ -35,6 +36,15 @@ export async function GET() {
         include: {
           student: { select: { name: true } },
           currentTeacher: { select: { name: true } },
+        },
+      }),
+      db.bookingSlot.findMany({
+        orderBy: { preferredAt: "asc" },
+        take: 120,
+        where: { status: "PENDING" },
+        include: {
+          student: { select: { name: true } },
+          teacher: { select: { name: true } },
         },
       }),
     ]);
@@ -71,6 +81,14 @@ export async function GET() {
         reason: c.reason,
         status: c.status,
         createdAt: c.createdAt,
+      })),
+      bookings: bookings.map((b) => ({
+        id: b.id,
+        studentName: b.student.name,
+        teacherName: b.teacher.name,
+        preferredAt: b.preferredAt,
+        source: b.source,
+        createdAt: b.createdAt,
       })),
     });
   } catch (err) {
@@ -110,9 +128,13 @@ export async function POST(req: NextRequest) {
       const teacherId = enrollment?.class?.teacherId;
       if (!teacherId) return fail(`${student.name} has no class teacher yet. Place them in a class first.`);
       const existing = await db.sessionRequest.findFirst({ where: { studentId, status: "PENDING" } });
-      if (existing) return fail(`A session booking request is already waiting for ${student.name}`);
+      if (existing) return fail(`A booking invitation is already waiting for ${student.name}`);
       const sr = await db.sessionRequest.create({
-        data: { studentId, teacherId, note: "Pick the date and time that suit you best for your upcoming session." },
+        data: {
+          studentId,
+          teacherId,
+          note: "Your teacher's calendar is open. Book as many classes and hours as you need. Regular classes are the fastest way up the ladder.",
+        },
       });
       return ok({ sent: true, kind: "SESSION", id: sr.id });
     }
@@ -123,11 +145,22 @@ export async function POST(req: NextRequest) {
   }
 }
 
-// Sole Admin can close a teacher-change request once it has been handled.
+// The Sole Admin closes a teacher-change request once it has been handled, or
+// cancels a booked class (wrong day, family asked to move it, and so on).
 export async function PATCH(req: NextRequest) {
   try {
     await requireRole("ADMIN");
     const body = await req.json();
+
+    const bookingId = String(body?.bookingId || "").trim();
+    if (bookingId) {
+      const slot = await db.bookingSlot.findUnique({ where: { id: bookingId } });
+      if (!slot) return fail("Booking not found");
+      if (slot.status !== "PENDING") return fail("That class was already cancelled");
+      await db.bookingSlot.update({ where: { id: bookingId }, data: { status: "CANCELLED" } });
+      return ok({ cancelled: true });
+    }
+
     const id = String(body?.id || "").trim();
     if (!id) return fail("Missing request id");
     const tcr = await db.teacherChangeRequest.findUnique({ where: { id } });

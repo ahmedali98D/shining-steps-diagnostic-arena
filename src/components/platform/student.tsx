@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CalendarDays, Flame, History, Lock, LogOut, Mic, Play, RefreshCcw, Rocket, Star, Trophy } from "lucide-react";
+import { CalendarDays, CalendarPlus, Flame, History, Lock, LogOut, Mic, Play, RefreshCcw, Rocket, Star, Trophy, X } from "lucide-react";
 import { BigButton, Bar, Card, C, Chip, Ladder, Mascot, Ring, SectionTitle, SkillChip, Spinner, api } from "./kit";
 import { SKILLS, SKILL_META, Skill } from "@/lib/questions/types";
 import { BADGES, RANKS, badgeDef, rankFor } from "@/lib/gamification";
@@ -38,9 +38,11 @@ interface Me {
 interface Inbox {
   feedbackReq: { id: string; message: string } | null;
   sessionReq: { id: string; note: string; teacherName: string } | null;
+  teacherName: string | null;
   availability: { weekday: number; startMin: number; endMin: number }[];
   slotStart: number;
   slotEnd: number;
+  bookings: { id: string; preferredAt: string; source: string }[];
 }
 
 function centerWeekday(dateStr: string): number {
@@ -60,6 +62,20 @@ function centerSlotIso(dateStr: string, minutes: number): string {
 function prettySlot(iso: string): string {
   const d = new Date(new Date(iso).getTime() + CENTER_OFFSET_MIN * 60 * 1000);
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")} at ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} center time`;
+}
+
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function labelMinute(m: number): string {
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
+// A booked class is one full hour. "Mon 8 Dec, 10:00 to 11:00 center time"
+function prettyPick(iso: string): string {
+  const d = new Date(new Date(iso).getTime() + CENTER_OFFSET_MIN * 60 * 1000);
+  const endMin = d.getUTCHours() * 60 + d.getUTCMinutes() + 60;
+  return `${DAY_NAMES[d.getUTCDay()]} ${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]}, ${labelMinute(d.getUTCHours() * 60 + d.getUTCMinutes())} to ${labelMinute(endMin)} center time`;
 }
 
 export default function StudentHome({
@@ -84,6 +100,7 @@ export default function StudentHome({
   const [tcReason, setTcReason] = useState("");
   const [tcMsg, setTcMsg] = useState("");
   const [tcBusy, setTcBusy] = useState(false);
+  const [bMsg, setBMsg] = useState("");
 
   const load = useCallback(() => {
     api<AttemptSummary[]>("/api/attempts", undefined, "GET").then((res) => {
@@ -95,7 +112,7 @@ export default function StudentHome({
   const pollInbox = useCallback(() => {
     api<Inbox>("/api/student/inbox", undefined, "GET").then((res) => {
       if (res.ok && res.data) setInbox(res.data);
-      else setInbox({ feedbackReq: null, sessionReq: null, availability: [], slotStart: 420, slotEnd: 1260 });
+      else setInbox({ feedbackReq: null, sessionReq: null, teacherName: null, availability: [], slotStart: 420, slotEnd: 1260, bookings: [] });
     });
   }, []);
 
@@ -112,7 +129,7 @@ export default function StudentHome({
     const res = await api<{ submitted: boolean }>("/api/student/feedback", { rating, comment: fbText });
     setFbBusy(false);
     if (res.ok) {
-      setFbMsg("Thank you! Your note is safely with Mr. Ahmed only.");
+      setFbMsg("Thank you! Your note is safely with the Admin only.");
       setFbText("");
       setRating(0);
     } else setFbMsg(res.error || "Could not send the feedback");
@@ -124,9 +141,15 @@ export default function StudentHome({
     const res = await api<{ submitted: boolean }>("/api/student/teacher-change", { reason: tcReason });
     setTcBusy(false);
     if (res.ok) {
-      setTcMsg("Sent. Only Mr. Ahmed will read your reason, and he will talk with you about it.");
+      setTcMsg("Sent. Only the Admin will read your reason, and they will talk with you about it.");
       setTcReason("");
     } else setTcMsg(res.error || "Could not send the request");
+  };
+
+  const cancelBooking = async (id: string) => {
+    const res = await api<{ cancelled: boolean }>("/api/student/booking", { id }, "PATCH");
+    if (res.ok) pollInbox();
+    else setBMsg(res.error || "Could not cancel that class");
   };
 
   const user = me.user;
@@ -278,6 +301,9 @@ export default function StudentHome({
             </Card>
           </div>
 
+          {/* booking: as many classes and hours as the student needs */}
+          <BookingPanel inbox={inbox} onBooked={(m) => { setBMsg(m); pollInbox(); }} onCancel={cancelBooking} msg={bMsg} />
+
           {/* skill cards */}
           <Card className="mt-5 p-6">
             <SectionTitle kicker="Pillar by pillar" title="Your four skills" />
@@ -382,7 +408,7 @@ export default function StudentHome({
               <SectionTitle kicker="Private note to the center" title="Your class feedback" />
             </div>
             <div className="rounded-2xl px-4 py-3 text-sm font-bold" style={{ background: "#F6F2FA", color: "#6B4FA0" }}>
-              <Lock size={13} className="mr-1 inline" /> Confidential: only the center admin, Mr. Ahmed, can read this. Your teachers cannot see it.
+              <Lock size={13} className="mr-1 inline" /> Confidential: only the Admin can read this. Your teachers cannot see it.
             </div>
             <div className="mt-3">
               <div className="mb-1 text-xs font-extrabold" style={{ color: C.soft }}>How are your classes going?</div>
@@ -408,11 +434,11 @@ export default function StudentHome({
               <SectionTitle kicker="Your comfort comes first" title="Thinking about a different teacher?" />
             </div>
             <div className="rounded-2xl px-4 py-3 text-sm font-bold" style={{ background: "#FDF6EA", color: "#B25E02" }}>
-              <Lock size={13} className="mr-1 inline" /> Your reason is confidential. Only Mr. Ahmed reads it. Your teachers never see it, and it will never affect your grades.
+              <Lock size={13} className="mr-1 inline" /> Your reason is confidential. Only the Admin (Mr. Ahmed Ali) reads it. Your teachers never see it, and it will never affect your grades.
             </div>
             <textarea value={tcReason} onChange={(e) => setTcReason(e.target.value)} rows={3} placeholder="Write your reason in your own words. A few honest sentences are perfect..." className="mt-3 w-full rounded-2xl border-2 px-4 py-3 font-bold outline-none" style={{ borderColor: C.line, color: C.ink }} />
             <div className="mt-2 flex items-center gap-3">
-              <BigButton onClick={sendTeacherChange} disabled={tcBusy || tcReason.trim().length < 10} color={C.teal}>Send to Mr. Ahmed</BigButton>
+              <BigButton onClick={sendTeacherChange} disabled={tcBusy || tcReason.trim().length < 10} color={C.teal}>Send to the Admin</BigButton>
               {tcMsg && <span className="text-sm font-bold" style={{ color: tcMsg.startsWith("Sent") ? C.teal : C.coral }}>{tcMsg}</span>}
             </div>
           </Card>
@@ -504,7 +530,7 @@ function FeedbackPopup({ req, onClose, onDone }: { req: { id: string; message: s
         {sent ? (
           <div className="py-4 text-center">
             <Mascot size={92} mood="cheer" />
-            <div className="mt-2 text-lg font-black" style={{ color: C.teal }}>Thank you! Your answers flew to Mr. Ahmed.</div>
+            <div className="mt-2 text-lg font-black" style={{ color: C.teal }}>Thank you! Your answers flew to the Admin.</div>
             <p className="mt-1 text-sm font-bold" style={{ color: C.soft }}>They are confidential: teachers never see them.</p>
             <div className="mt-4"><BigButton onClick={onDone} color={C.teal}>Back to my dashboard</BigButton></div>
           </div>
@@ -514,7 +540,7 @@ function FeedbackPopup({ req, onClose, onDone }: { req: { id: string; message: s
               <Mascot size={48} mood="cheer" />
               <div>
                 <div className="text-lg font-black" style={{ fontFamily: "var(--font-baloo), 'Baloo 2', sans-serif", color: C.ink }}>A quick mission from the center!</div>
-                <div className="text-xs font-extrabold" style={{ color: C.soft }}>Mr. Ahmed wants to hear from you.</div>
+                <div className="text-xs font-extrabold" style={{ color: C.soft }}>The Admin wants to hear from you.</div>
               </div>
             </div>
             <p className="mt-3 rounded-2xl px-4 py-3 text-sm font-bold" style={{ background: "#F6F2FA", color: C.ink }}>{req.message}</p>
@@ -524,7 +550,7 @@ function FeedbackPopup({ req, onClose, onDone }: { req: { id: string; message: s
               <StarRow label="The class atmosphere" score={atmosphereScore} setScore={setAtmosphereScore} />
             </div>
             <div className="mt-3 rounded-2xl px-3 py-2 text-xs font-extrabold" style={{ background: "#F6F2FA", color: "#6B4FA0" }}>
-              <Lock size={12} className="mr-1 inline" /> Confidential: only Mr. Ahmed reads this. Your teachers never see it.
+              <Lock size={12} className="mr-1 inline" /> Confidential: only the Admin reads this. Your teachers never see it.
             </div>
             <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={3} placeholder="Anything you want to tell the center? A few words are enough..." className="mt-3 w-full rounded-2xl border-2 px-4 py-3 font-bold outline-none" style={{ borderColor: C.line, color: C.ink }} />
             {error && <p className="mt-2 text-sm font-bold" style={{ color: C.coral }}>{error}</p>}
@@ -556,34 +582,125 @@ function StarRow({ label, score, setScore }: { label: string; score: number; set
   );
 }
 
-// ---------------- popup: session booking with dimmed unavailable slots ----------------
-function SessionPopup({ req, inbox, onClose, onDone }: { req: { id: string; note: string; teacherName: string }; inbox: Inbox; onClose: () => void; onDone: () => void }) {
+// ---------------- shared: pick a day and full-hour class times ----------------
+// One booked class = one full hour. Slots outside the teacher's weekly
+// availability are dimmed with "sorry, your teacher is not available".
+function SlotChooser({ inbox, picks, setPicks }: { inbox: Inbox; picks: string[]; setPicks: (p: string[]) => void }) {
   const [date, setDate] = useState("");
   const [slot, setSlot] = useState<number | null>(null);
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [sent, setSent] = useState(false);
 
   const todayStr = new Date().toISOString().slice(0, 10);
   const weekday = date ? centerWeekday(date) : null;
   const window = weekday !== null ? inbox.availability.find((a) => a.weekday === weekday) || null : null;
 
+  // hour-long classes across the whole bookable day; dimmed outside the window
   const slots: number[] = [];
-  for (let m = inbox.slotStart; m <= inbox.slotEnd; m += 30) slots.push(m);
+  for (let m = inbox.slotStart; m + 60 <= inbox.slotEnd; m += 60) slots.push(m);
 
-  const pickable = (m: number) => Boolean(window && m >= window.startMin && m < window.endMin);
+  const pickable = (m: number) => Boolean(window && m >= window.startMin && m + 60 <= window.endMin);
 
-  const label = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const addPick = () => {
+    if (!date || slot === null) return;
+    const iso = centerSlotIso(date, slot);
+    if (picks.some((p) => p === iso)) return;
+    setPicks([...picks, iso].sort());
+    setSlot(null);
+  };
+
+  return (
+    <div>
+      <div>
+        <div className="mb-1 text-xs font-extrabold" style={{ color: C.soft }}>1. Choose a day</div>
+        <input
+          type="date"
+          value={date}
+          min={todayStr}
+          onChange={(e) => {
+            setDate(e.target.value);
+            setSlot(null);
+          }}
+          className="rounded-xl border-2 px-3 py-2 text-sm font-bold outline-none"
+          style={{ borderColor: C.line, color: C.ink }}
+        />
+      </div>
+
+      {date && (
+        <div className="mt-4">
+          <div className="mb-1 text-xs font-extrabold" style={{ color: C.soft }}>2. Choose the hour of your class (center time, Philippines GMT+8). Each class is one full hour.</div>
+          {window ? (
+            <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+              {slots.map((m) => {
+                const ok = pickable(m);
+                const chosen = slot === m;
+                return (
+                  <button
+                    key={m}
+                    disabled={!ok}
+                    title={ok ? `Book ${labelMinute(m)} to ${labelMinute(m + 60)}` : "Sorry, your teacher is not available at this time"}
+                    onClick={() => setSlot(m)}
+                    className="rounded-lg px-1 py-2 text-[11px] font-extrabold"
+                    style={{
+                      background: chosen ? C.teal : ok ? "#E4F2EE" : "#F1EAE0",
+                      color: chosen ? "#fff" : ok ? C.teal : "#B9A98F",
+                      border: `1px solid ${chosen ? C.teal : ok ? C.teal : C.line}`,
+                      cursor: ok ? "pointer" : "not-allowed",
+                      opacity: ok ? 1 : 0.55,
+                    }}
+                  >
+                    {labelMinute(m)}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="rounded-xl px-3 py-3 text-sm font-bold" style={{ background: "#FFEAE2", color: C.coral }}>
+              Sorry, your teacher is not available on this day. Try another day.
+            </div>
+          )}
+          <div className="mt-1 text-[11px] font-bold" style={{ color: C.soft }}>
+            Lit hours are free for you. Dimmed hours are outside your teacher's availability.
+          </div>
+          {slot !== null && (
+            <div className="mt-2"><BigButton onClick={addPick} color={C.amber}><CalendarPlus size={16} /> Add this class to my list</BigButton></div>
+          )}
+        </div>
+      )}
+
+      {picks.length > 0 && (
+        <div className="mt-4">
+          <div className="mb-1 text-xs font-extrabold" style={{ color: C.soft }}>Your {picks.length} booked class{picks.length === 1 ? "" : "es"} so far</div>
+          <div className="grid gap-1.5">
+            {picks.map((p) => (
+              <div key={p} className="flex items-center justify-between gap-2 rounded-xl px-3 py-2" style={{ background: "#E4F2EE" }}>
+                <span className="text-sm font-extrabold" style={{ color: C.teal }}>{prettyPick(p)}</span>
+                <button onClick={() => setPicks(picks.filter((x) => x !== p))} title="Remove this class">
+                  <X size={16} color={C.coral} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------- popup: the center invited the student to book classes ----------------
+function SessionPopup({ req, inbox, onClose, onDone }: { req: { id: string; note: string; teacherName: string }; inbox: Inbox; onClose: () => void; onDone: () => void }) {
+  const [picks, setPicks] = useState<string[]>([]);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [sent, setSent] = useState(false);
 
   const submit = async () => {
-    if (!date || slot === null) return;
+    if (picks.length === 0) return;
     setBusy(true);
     setError("");
-    const res = await api<{ submitted: boolean }>("/api/student/inbox", {
+    const res = await api<{ submitted: boolean; booked: number }>("/api/student/inbox", {
       type: "SESSION",
       requestId: req.id,
-      slot: centerSlotIso(date, slot),
+      slots: picks,
       note,
     });
     setBusy(false);
@@ -597,9 +714,9 @@ function SessionPopup({ req, inbox, onClose, onDone }: { req: { id: string; note
         {sent ? (
           <div className="py-4 text-center">
             <Mascot size={92} mood="cheer" />
-            <div className="mt-2 text-lg font-black" style={{ color: C.teal }}>Your preferred time is on its way!</div>
+            <div className="mt-2 text-lg font-black" style={{ color: C.teal }}>Your classes are on their way to the center!</div>
             <p className="mt-1 text-sm font-bold" style={{ color: C.soft }}>
-              {date && slot !== null ? `You picked ${date} at ${label(slot)} center time. The center will confirm your session with ${req.teacherName}.` : ""}
+              Well done booking {picks.length} class{picks.length === 1 ? "" : "es"} with {req.teacherName}. Regular classes are the fastest way up the ladder, and you can book more any time from your dashboard.
             </p>
             <div className="mt-4"><BigButton onClick={onDone} color={C.teal}>Back to my dashboard</BigButton></div>
           </div>
@@ -608,75 +725,25 @@ function SessionPopup({ req, inbox, onClose, onDone }: { req: { id: string; note
             <div className="flex items-center gap-3">
               <Mascot size={48} mood="cheer" />
               <div>
-                <div className="text-lg font-black" style={{ fontFamily: "var(--font-baloo), 'Baloo 2', sans-serif", color: C.ink }}>Time to book your session!</div>
-                <div className="text-xs font-extrabold" style={{ color: C.soft }}>Pick a date and a time that suit you with {req.teacherName}.</div>
+                <div className="text-lg font-black" style={{ fontFamily: "var(--font-baloo), 'Baloo 2', sans-serif", color: C.ink }}>Book your classes with {req.teacherName}!</div>
+                <div className="text-xs font-extrabold" style={{ color: C.soft }}>Book as many classes and hours as you need. Every class makes your English climb higher.</div>
               </div>
             </div>
             {req.note && <p className="mt-3 rounded-2xl px-4 py-3 text-sm font-bold" style={{ background: "#E4F2EE", color: C.ink }}>{req.note}</p>}
 
             <div className="mt-4">
-              <div className="mb-1 text-xs font-extrabold" style={{ color: C.soft }}>1. Choose a day</div>
-              <input
-                type="date"
-                value={date}
-                min={todayStr}
-                onChange={(e) => {
-                  setDate(e.target.value);
-                  setSlot(null);
-                }}
-                className="rounded-xl border-2 px-3 py-2 text-sm font-bold outline-none"
-                style={{ borderColor: C.line, color: C.ink }}
-              />
+              <SlotChooser inbox={inbox} picks={picks} setPicks={setPicks} />
             </div>
 
-            {date && (
-              <div className="mt-4">
-                <div className="mb-1 text-xs font-extrabold" style={{ color: C.soft }}>2. Choose a time (center time, Philippines GMT+8)</div>
-                {window ? (
-                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
-                    {slots.map((m) => {
-                      const ok = pickable(m);
-                      const chosen = slot === m;
-                      return (
-                        <button
-                          key={m}
-                          disabled={!ok}
-                          title={ok ? `Book ${label(m)}` : "Sorry, your teacher is not available at this time"}
-                          onClick={() => setSlot(m)}
-                          className="rounded-lg px-1 py-2 text-[11px] font-extrabold"
-                          style={{
-                            background: chosen ? C.teal : ok ? "#E4F2EE" : "#F1EAE0",
-                            color: chosen ? "#fff" : ok ? C.teal : "#B9A98F",
-                            border: `1px solid ${chosen ? C.teal : ok ? C.teal : C.line}`,
-                            cursor: ok ? "pointer" : "not-allowed",
-                            opacity: ok ? 1 : 0.55,
-                          }}
-                        >
-                          {label(m)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="rounded-xl px-3 py-3 text-sm font-bold" style={{ background: "#FFEAE2", color: C.coral }}>
-                    Sorry, your teacher is not available on this day. Try another day.
-                  </div>
-                )}
-                <div className="mt-1 text-[11px] font-bold" style={{ color: C.soft }}>
-                  Lit slots are free. Dimmed slots are outside your teacher's hours.
-                </div>
-              </div>
-            )}
-
             <div className="mt-4">
-              <div className="mb-1 text-xs font-extrabold" style={{ color: C.soft }}>3. Anything the center should know? (optional)</div>
+              <div className="mb-1 text-xs font-extrabold" style={{ color: C.soft }}>Anything the center should know? (optional)</div>
               <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="e.g. after my football training on Wednesdays..." className="w-full rounded-2xl border-2 px-4 py-3 font-bold outline-none" style={{ borderColor: C.line, color: C.ink }} />
             </div>
 
             {error && <p className="mt-2 text-sm font-bold" style={{ color: C.coral }}>{error}</p>}
             <div className="mt-4 flex items-center gap-3">
-              <BigButton onClick={submit} disabled={busy || !date || slot === null} color={C.teal}>
-                <CalendarDays size={18} /> {busy ? "Sending..." : "Send my preferred time"}
+              <BigButton onClick={submit} disabled={busy || picks.length === 0} color={C.teal}>
+                <CalendarDays size={18} /> {busy ? "Sending..." : `Send my ${picks.length} booked class${picks.length === 1 ? "" : "es"}`}
               </BigButton>
               <button onClick={onClose} className="text-sm font-extrabold underline" style={{ color: C.soft }}>Maybe later</button>
             </div>
@@ -684,6 +751,86 @@ function SessionPopup({ req, inbox, onClose, onDone }: { req: { id: string; note
         )}
       </Card>
     </Overlay>
+  );
+}
+
+// ---------------- standing panel: book more classes any time ----------------
+function BookingPanel({ inbox, onBooked, onCancel, msg }: {
+  inbox: Inbox | null;
+  onBooked: (msg: string) => void;
+  onCancel: (id: string) => void;
+  msg: string;
+}) {
+  const [picks, setPicks] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const teacherName = inbox?.teacherName || null;
+  const hasTeacher = Boolean(teacherName);
+  const upcoming = inbox?.bookings ?? [];
+
+  const submit = async () => {
+    if (picks.length === 0) return;
+    setBusy(true);
+    setError("");
+    const res = await api<{ submitted: boolean; booked: number }>("/api/student/inbox", { type: "BOOK", slots: picks });
+    setBusy(false);
+    if (res.ok) {
+      onBooked(`Booked! ${res.data?.booked ?? picks.length} class${(res.data?.booked ?? picks.length) === 1 ? "" : "es"} added. The center can see them right away.`);
+      setPicks([]);
+    } else setError(res.error || "Could not book those classes");
+  };
+
+  return (
+    <Card className="mt-5 p-6">
+      <div className="flex items-center gap-2">
+        <CalendarPlus size={20} color={C.teal} />
+        <SectionTitle kicker="Your teacher's calendar is open" title="Book your classes" />
+      </div>
+      {hasTeacher ? (
+        <>
+          <div className="rounded-2xl px-4 py-3 text-sm font-bold" style={{ background: "#E4F2EE", color: C.ink }}>
+            Book as many classes and hours as you need with {teacherName}. Regular classes are the fastest way up the ladder: every hour with your teacher makes your English shine brighter.
+          </div>
+          <div className="mt-4">
+            <SlotChooser inbox={inbox!} picks={picks} setPicks={setPicks} />
+          </div>
+          {error && <p className="mt-2 text-sm font-bold" style={{ color: C.coral }}>{error}</p>}
+          <div className="mt-4 flex items-center gap-3">
+            <BigButton onClick={submit} disabled={busy || picks.length === 0} color={C.teal}>
+              <CalendarDays size={18} /> {busy ? "Booking..." : `Book ${picks.length} class${picks.length === 1 ? "" : "es"}`}
+            </BigButton>
+            {msg && <span className="text-sm font-bold" style={{ color: msg.startsWith("Booked") ? C.teal : C.coral }}>{msg}</span>}
+          </div>
+
+          {upcoming.length > 0 && (
+            <div className="mt-5">
+              <div className="mb-2 text-xs font-extrabold uppercase tracking-widest" style={{ color: C.soft }}>My booked classes ({upcoming.length})</div>
+              <div className="grid gap-2">
+                {upcoming.map((b) => (
+                  <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2" style={{ background: "#FDF6EA", border: `1px solid ${C.line}` }}>
+                    <span className="text-sm font-extrabold" style={{ color: C.ink }}>{prettyPick(b.preferredAt)}</span>
+                    <div className="flex items-center gap-2">
+                      {b.source === "INVITE" && <Chip color={C.violet}>from the center's invitation</Chip>}
+                      <button onClick={() => onCancel(b.id)} className="rounded-lg px-2.5 py-1 text-xs font-extrabold" style={{ background: "#FFEAE2", color: C.coral }}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-1 text-[11px] font-bold" style={{ color: C.soft }}>
+                The center confirms every class. Cancel any class you cannot attend, and book another hour instead.
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="rounded-2xl px-4 py-3 text-sm font-bold" style={{ background: "#FDF6EA", color: "#B25E02" }}>
+          Join a class first. The Admin will place you with your teacher soon, and then your teacher's calendar opens here.
+        </div>
+      )}
+    </Card>
   );
 }
 

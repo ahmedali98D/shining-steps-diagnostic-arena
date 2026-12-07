@@ -46,6 +46,8 @@ model User {
   sessionReqAsTeacher      SessionRequest[]     @relation("SessionReqTeacher")
   tcrAsStudent             TeacherChangeRequest[] @relation("TcrStudent")
   tcrAsCurrentTeacher      TeacherChangeRequest[] @relation("TcrTeacher")
+  bookingsAsStudent        BookingSlot[]          @relation("BookingStudent")
+  bookingsAsTeacher        BookingSlot[]          @relation("BookingTeacher")
 }
 
 model Class {
@@ -246,4 +248,23 @@ model TeacherChangeRequest {
   createdAt        DateTime @default(now())
 
   @@index([status, createdAt])
+}
+
+// One booked class hour. A student may book as many classes and hours as they
+// need; every slot must sit inside the teacher's weekly availability window,
+// checked server-side in center time (GMT+8). source: INVITE (the admin asked)
+// or STUDENT (the student booked from their own dashboard panel).
+model BookingSlot {
+  id          String   @id @default(cuid())
+  studentId   String
+  student     User     @relation("BookingStudent", fields: [studentId], references: [id])
+  teacherId   String
+  teacher     User     @relation("BookingTeacher", fields: [teacherId], references: [id])
+  preferredAt DateTime
+  status      String   @default("PENDING") // PENDING | CANCELLED
+  source      String   @default("STUDENT") // STUDENT | INVITE
+  createdAt   DateTime @default(now())
+
+  @@index([studentId, status, preferredAt])
+  @@index([teacherId, status, preferredAt])
 }

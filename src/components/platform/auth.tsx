@@ -50,7 +50,7 @@ export default function AuthView({ onAuthed, goHome }: { onAuthed: () => void; g
       </Card>
 
       <p className="mt-3 text-center text-xs font-bold" style={{ color: C.soft }}>
-        Accounts are created by the center admin. If you need one, contact Mr. Ahmed.
+        Accounts are created by the center admin. If you need one, contact the Admin (Mr. Ahmed Ali).
       </p>
 
       <div className="mt-4 text-center">

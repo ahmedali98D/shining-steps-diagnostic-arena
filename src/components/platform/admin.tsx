@@ -105,6 +105,14 @@ interface CommData {
     status: string;
     createdAt: string;
   }[];
+  bookings: {
+    id: string;
+    studentName: string;
+    teacherName: string;
+    preferredAt: string;
+    source: string;
+    createdAt: string;
+  }[];
 }
 
 interface AdminStats {
@@ -272,6 +280,13 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
     loadComm();
   };
 
+  const cancelBooking = async (id: string) => {
+    const res = await api<{ cancelled: boolean }>("/api/admin/requests", { bookingId: id }, "PATCH");
+    if (res.ok) flash("That booked class is cancelled.", true);
+    else flash(res.error || "Could not cancel the booking", false);
+    loadComm();
+  };
+
   const exportCsv = () => {
     if (!stats) return;
     const rows = [["mode", "overallLevel", "fluencyPct", "band", "finishedAt"]];
@@ -288,7 +303,7 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
   const maxLevel = Math.max(1, ...Object.values(stats?.levelDist || { 0: 1 }));
   const teachers = (users ?? []).filter((u) => u.role === "TEACHER");
   const students = (users ?? []).filter((u) => u.role === "STUDENT");
-  const pendingComm = (comm?.feedback.filter((f) => f.status === "PENDING").length ?? 0) + (comm?.sessions.filter((s) => s.status === "PENDING").length ?? 0);
+  const pendingComm = (comm?.feedback.filter((f) => f.status === "PENDING").length ?? 0) + (comm?.sessions.filter((s) => s.status === "PENDING").length ?? 0) + (comm?.bookings.length ?? 0);
   const openChanges = comm?.changes.filter((c) => c.status === "OPEN").length ?? 0;
 
   const fmtSlot = (iso: string | null) =>
@@ -499,10 +514,10 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
             Ask for feedback
           </button>
           <button onClick={() => sendReq("SESSION")} disabled={busy} className="inline-flex items-center gap-1 rounded-xl px-4 py-2 text-sm font-extrabold text-white" style={{ background: C.teal }}>
-            <CalendarDays size={15} /> Ask to book a session
+            <CalendarDays size={15} /> Invite to book classes
           </button>
           <span className="text-xs font-bold" style={{ color: C.soft }}>
-            The popup appears on the student's account within seconds, and again at their next sign-in.
+            The popup appears on the student's account within seconds. They can book as many classes and hours as they need, and their booked classes appear below.
           </span>
         </div>
 
@@ -510,25 +525,46 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
           <div className="flex justify-center py-6"><Spinner /></div>
         ) : (
           <div className="grid gap-5">
-            {/* session bookings */}
+            {/* booked classes: the real bookings, from the popup or their own panel */}
             <div>
               <div className="mb-2 flex items-center gap-2 text-xs font-extrabold uppercase tracking-widest" style={{ color: C.soft }}>
-                <CalendarDays size={13} /> Session bookings ({comm.sessions.length})
+                <CalendarDays size={13} /> Booked classes ({comm.bookings.length})
+              </div>
+              <div className="grid gap-2">
+                {comm.bookings.map((b) => (
+                  <div key={b.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
+                    <span className="text-sm font-extrabold" style={{ color: C.ink }}>{b.studentName}</span>
+                    <Chip color={C.teal}>with {b.teacherName}</Chip>
+                    <Chip color={C.amber}>{fmtSlot(b.preferredAt)}</Chip>
+                    <Chip color={b.source === "INVITE" ? C.violet : C.teal}>{b.source === "INVITE" ? "from your invitation" : "booked on their own"}</Chip>
+                    <button onClick={() => cancelBooking(b.id)} className="ml-auto rounded-lg px-2.5 py-1 text-xs font-extrabold" style={{ background: "#FFEAE2", color: C.coral }}>
+                      Cancel
+                    </button>
+                  </div>
+                ))}
+                {comm.bookings.length === 0 && <p className="font-bold" style={{ color: C.soft }}>No booked classes yet. Send an invitation, and the student can book as many classes as they need.</p>}
+              </div>
+            </div>
+
+            {/* booking invitations */}
+            <div>
+              <div className="mb-2 flex items-center gap-2 text-xs font-extrabold uppercase tracking-widest" style={{ color: C.soft }}>
+                <CalendarDays size={13} /> Booking invitations ({comm.sessions.length})
               </div>
               <div className="grid gap-2">
                 {comm.sessions.map((s) => (
                   <div key={s.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
                     <span className="text-sm font-extrabold" style={{ color: C.ink }}>{s.studentName}</span>
                     <Chip color={C.teal}>with {s.teacherName}</Chip>
-                    {s.status === "DONE" && s.preferredAt ? (
-                      <Chip color={C.amber}>{fmtSlot(s.preferredAt)}</Chip>
+                    {s.status === "DONE" ? (
+                      <Chip color={C.amber}>answered: {s.preferredAt ? fmtSlot(s.preferredAt) : ""}</Chip>
                     ) : (
-                      <Chip color="#B25E02">waiting for the student to pick a slot</Chip>
+                      <Chip color="#B25E02">waiting for the student to book their classes</Chip>
                     )}
                     {s.note && <span className="text-xs font-bold" style={{ color: C.soft }}>Note: {s.note}</span>}
                   </div>
                 ))}
-                {comm.sessions.length === 0 && <p className="font-bold" style={{ color: C.soft }}>No session bookings yet.</p>}
+                {comm.sessions.length === 0 && <p className="font-bold" style={{ color: C.soft }}>No invitations yet.</p>}
               </div>
             </div>
 

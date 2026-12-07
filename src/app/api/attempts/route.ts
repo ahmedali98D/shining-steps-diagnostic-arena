@@ -13,16 +13,20 @@ export async function GET() {
     const speakingMap = new Map<string, SpeakingRecord>();
 
     if (user.role === "STUDENT") {
-      attempts = await db.attempt.findMany({
-        where: { studentId: user.id, status: "COMPLETED" },
-        orderBy: { finishedAt: "desc" },
-        take: 50,
-      });
-      fillSpeakingMap(speakingMap, [user.id], await db.speakingAssessment.findMany({
-        where: { studentId: user.id },
-        orderBy: { createdAt: "desc" },
-        include: { teacher: { select: { name: true } } },
-      }));
+      const [own, speakingRows] = await Promise.all([
+        db.attempt.findMany({
+          where: { studentId: user.id, status: "COMPLETED" },
+          orderBy: { finishedAt: "desc" },
+          take: 50,
+        }),
+        db.speakingAssessment.findMany({
+          where: { studentId: user.id },
+          orderBy: { createdAt: "desc" },
+          include: { teacher: { select: { name: true } } },
+        }),
+      ]);
+      attempts = own;
+      fillSpeakingMap(speakingMap, [user.id], speakingRows);
     } else {
       let studentIds: string[] | undefined;
       if (user.role === "TEACHER") {

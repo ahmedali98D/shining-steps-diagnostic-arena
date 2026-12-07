@@ -6,18 +6,21 @@ import { ok, fail, handleError } from "@/lib/api";
 // Student inbox: pending requests from the center pop up on the student's
 // dashboard. The client polls this endpoint, so a request the admin sends
 // appears within seconds of the student opening (or using) their account.
-// The inbox also carries the class teacher's weekly availability so the
-// booking popup can dim the slots where the teacher is not available.
+// The inbox also carries the class teacher's weekly availability plus the
+// student's own booked classes, so they can book as many classes and hours
+// as they need, from the popup or from their dashboard panel.
 
 const SLOT_START = 7 * 60; // 07:00
 const SLOT_END = 21 * 60; // 21:00 last slot start
 const CENTER_OFFSET_MIN = 8 * 60; // center time = GMT+8
+const MAX_SLOTS_PER_SUBMIT = 20;
+const MAX_PENDING_PER_STUDENT = 60;
 
 export async function GET() {
   try {
     const student = await requireRole("STUDENT");
 
-    const [fr, sr, enrollment] = await Promise.all([
+    const [fr, sr, enrollment, bookings] = await Promise.all([
       db.feedbackRequest.findFirst({
         where: { studentId: student.id, status: "PENDING" },
         select: { id: true, message: true, createdAt: true },
@@ -28,7 +31,13 @@ export async function GET() {
       }),
       db.enrollment.findFirst({
         where: { studentId: student.id },
-        include: { class: { select: { id: true, teacherId: true } } },
+        include: { class: { select: { id: true, teacherId: true, teacher: { select: { name: true } } } } },
+      }),
+      db.bookingSlot.findMany({
+        where: { studentId: student.id, status: "PENDING", preferredAt: { gte: new Date() } },
+        orderBy: { preferredAt: "asc" },
+        take: 60,
+        select: { id: true, preferredAt: true, source: true },
       }),
     ]);
 
@@ -43,9 +52,11 @@ export async function GET() {
     return ok({
       feedbackReq: fr ? { id: fr.id, message: fr.message } : null,
       sessionReq: sr ? { id: sr.id, note: sr.note, teacherName: sr.teacher.name } : null,
+      teacherName: enrollment?.class?.teacher?.name || null,
       availability: availability.filter((a) => a.endMin > a.startMin),
       slotStart: SLOT_START,
       slotEnd: SLOT_END,
+      bookings: bookings.map((b) => ({ id: b.id, preferredAt: b.preferredAt, source: b.source })),
     });
   } catch (err) {
     return handleError(err);
@@ -91,37 +102,97 @@ export async function POST(req: NextRequest) {
       return ok({ submitted: true });
     }
 
+    // The admin invited this student to book. One invite, many booked classes.
     if (type === "SESSION") {
       const requestId = String(body?.requestId || "").trim();
       const sr = await db.sessionRequest.findUnique({ where: { id: requestId } });
       if (!sr || sr.studentId !== student.id) return fail("This request was not found");
       if (sr.status !== "PENDING") return fail("This request was already answered");
 
-      const slotIso = String(body?.slot || "");
-      const when = new Date(slotIso);
-      if (!slotIso || Number.isNaN(when.getTime())) return fail("Pick a date and a time slot");
-      if (when.getTime() < Date.now() - 60 * 1000) return fail("That time is in the past");
-
-      // Server-side guard: the chosen slot must sit inside the teacher's
-      // availability window for that weekday. Everything is measured in center
-      // time (Philippines, GMT+8, fixed offset, no DST), never in server time.
-      const wall = new Date(when.getTime() + CENTER_OFFSET_MIN * 60 * 1000);
-      const weekday = wall.getUTCDay();
-      const minutes = wall.getUTCHours() * 60 + wall.getUTCMinutes();
-      const rows = await db.teacherAvailability.findMany({ where: { teacherId: sr.teacherId, weekday } });
-      const inside = rows.some((a) => minutes >= a.startMin && minutes < a.endMin);
-      if (!inside) return fail("Sorry, your teacher is not available at that time. Pick a lit slot instead.");
+      const slots = await validSlots(student.id, sr.teacherId, body?.slots);
+      if (!slots.ok) return fail(slots.error);
 
       const note = String(body?.note || "").trim();
-      await db.sessionRequest.update({
-        where: { id: sr.id },
-        data: { status: "DONE", preferredAt: when, note: note.slice(0, 500) },
+      await db.$transaction([
+        db.bookingSlot.createMany({
+          data: slots.list.map((when) => ({
+            studentId: student.id,
+            teacherId: sr.teacherId,
+            preferredAt: when,
+            source: "INVITE",
+          })),
+        }),
+        db.sessionRequest.update({
+          where: { id: sr.id },
+          data: { status: "DONE", preferredAt: slots.list[0] || null, note: note.slice(0, 500) },
+        }),
+      ]);
+      return ok({ submitted: true, booked: slots.list.length });
+    }
+
+    // Standing panel: the student books more classes any time, no invite needed.
+    if (type === "BOOK") {
+      const enrollment = await db.enrollment.findFirst({
+        where: { studentId: student.id },
+        include: { class: { select: { teacherId: true } } },
       });
-      return ok({ submitted: true });
+      const teacherId = enrollment?.class?.teacherId;
+      if (!teacherId) return fail("Join a class first. The Admin will place you in one soon.");
+
+      const slots = await validSlots(student.id, teacherId, body?.slots);
+      if (!slots.ok) return fail(slots.error);
+
+      await db.bookingSlot.createMany({
+        data: slots.list.map((when) => ({
+          studentId: student.id,
+          teacherId,
+          preferredAt: when,
+          source: "STUDENT",
+        })),
+      });
+      return ok({ submitted: true, booked: slots.list.length });
     }
 
     return fail("Unknown request type");
   } catch (err) {
     return handleError(err);
   }
+}
+
+// Validate every chosen slot server-side: future, inside the teacher's weekly
+// availability window, not duplicated. Everything is measured in center time
+// (Philippines, GMT+8, fixed offset, no DST), never in server time.
+async function validSlots(
+  studentId: string,
+  teacherId: string,
+  raw: unknown
+): Promise<{ ok: true; list: Date[] } | { ok: false; error: string }> {
+  const arr: unknown[] = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  if (arr.length === 0) return { ok: false, error: "Pick at least one class time" };
+  if (arr.length > MAX_SLOTS_PER_SUBMIT) return { ok: false, error: `Choose up to ${MAX_SLOTS_PER_SUBMIT} classes at once` };
+
+  const pendingCount = await db.bookingSlot.count({ where: { studentId, status: "PENDING" } });
+  if (pendingCount + arr.length > MAX_PENDING_PER_STUDENT) {
+    return { ok: false, error: "You already have many classes waiting. The Admin will confirm them first." };
+  }
+
+  const windows = await db.teacherAvailability.findMany({ where: { teacherId } });
+  const seen = new Set<number>();
+  const list: Date[] = [];
+  for (const r of arr) {
+    const when = new Date(String(r));
+    if (Number.isNaN(when.getTime())) return { ok: false, error: "One of the times is not valid" };
+    if (when.getTime() < Date.now() - 60 * 1000) return { ok: false, error: "One of the times is in the past" };
+
+    const wall = new Date(when.getTime() + CENTER_OFFSET_MIN * 60 * 1000);
+    const weekday = wall.getUTCDay();
+    const minutes = wall.getUTCHours() * 60 + wall.getUTCMinutes();
+    const inside = windows.some((a) => weekday === a.weekday && minutes >= a.startMin && minutes < a.endMin);
+    if (!inside) return { ok: false, error: "Sorry, your teacher is not available at one of those times. Pick a lit slot instead." };
+    if (seen.has(when.getTime())) continue;
+    seen.add(when.getTime());
+    list.push(when);
+  }
+  if (list.length === 0) return { ok: false, error: "Pick at least one class time" };
+  return { ok: true, list };
 }

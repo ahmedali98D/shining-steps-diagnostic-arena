@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
     if (reason.length < 10) return fail("Please explain your reason in at least a few words");
 
     const open = await db.teacherChangeRequest.findFirst({ where: { studentId: student.id, status: "OPEN" } });
-    if (open) return fail("You already have an open request. Mr. Ahmed will read it soon.");
+    if (open) return fail("You already have an open request. The Admin will read it soon.");
 
     const enrollment = await db.enrollment.findFirst({
       where: { studentId: student.id },

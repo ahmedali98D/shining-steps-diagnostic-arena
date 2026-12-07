@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
     const attempts = row?.certAttempts ?? 0;
     if (attempts >= CERT_MAX_ATTEMPTS) {
       return fail(
-        "Both certification attempts are used. Ask Mr. Ahmed to reset your attempts after re-reading the booklet and the guide.",
+        "Both certification attempts are used. Ask the Admin (Mr. Ahmed Ali) to reset your attempts after re-reading the booklet and the guide.",
         403
       );
     }

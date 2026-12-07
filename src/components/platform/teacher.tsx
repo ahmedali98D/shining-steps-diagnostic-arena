@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CheckCheck, ClipboardList, LogOut, Mic, NotebookPen, RefreshCcw, ShieldCheck, Users } from "lucide-react";
+import { CalendarDays, CheckCheck, ClipboardList, LogOut, Mic, NotebookPen, RefreshCcw, ShieldCheck, Users } from "lucide-react";
 import { BigButton, Bar, Card, C, Chip, Mascot, SectionTitle, SkillChip, Spinner, api } from "./kit";
 import { SKILL_META, Skill } from "@/lib/questions/types";
 import { CRITERIA, CRITERIA_ANCHORS, cefrOfLevel, kitFor } from "@/lib/interviewKits";
@@ -53,6 +53,14 @@ interface LogRow {
   className: string;
   classCode: string;
   teacherName: string;
+}
+
+interface BookingRow {
+  id: string;
+  preferredAt: string;
+  source: string;
+  createdAt: string;
+  studentName: string;
 }
 
 interface CertStatus {
@@ -185,7 +193,7 @@ function CertGate({ name, initial, onPass, onSignOut }: { name: string; initial:
               Thank you for your effort and for the two attempts you have given the certification. The result is clear: at this time, you are not ready to teach with Shining Steps Academy. This is not a judgment of your character; it is the professional standard that protects every student placed in your care.
             </p>
             <p className="mt-2 text-sm font-bold leading-relaxed" style={{ color: C.soft }}>
-              Please study the Shining Steps Teacher Training Booklet and the DDA Platform Guide seriously. When you feel truly prepared, ask Mr. Ahmed to reset your attempts, then try again.
+              Please study the Shining Steps Teacher Training Booklet and the DDA Platform Guide seriously. When you feel truly prepared, ask the Admin to reset your attempts, then try again.
             </p>
             <div className="mt-5 flex justify-center">
               <BigButton onClick={onSignOut} color={C.coral}>Sign out</BigButton>
@@ -246,7 +254,7 @@ function CertGate({ name, initial, onPass, onSignOut }: { name: string; initial:
               After careful review, we must respectfully inform you that, at this time, you are not yet ready to teach under the Shining Steps name, and the teacher desk remains closed. This is not a judgment of your character or your potential; it is a matter of academic readiness.
             </p>
             <p className="mt-2">
-              The path forward is clear: study the Teacher Training Booklet and the DDA Platform Guide from cover to cover, take notes, and test yourself against their content. When you feel genuinely prepared, write to Mr. Ahmed and ask him to reset your certification attempts. We look forward to welcoming you properly prepared.
+              The path forward is clear: study the Teacher Training Booklet and the DDA Platform Guide from cover to cover, take notes, and test yourself against their content. When you feel genuinely prepared, write to the Admin and ask for your certification attempts to be reset. We look forward to welcoming you properly prepared.
             </p>
             <p className="mt-2" style={{ color: C.soft }}>
               With respect and encouragement,<br />
@@ -324,6 +332,7 @@ function TeacherDesk({ name, onSignOut, onOpenAttempt }: { name: string; onSignO
   const [pending, setPending] = useState<PendingReview[] | null>(null);
   const [speakingStudents, setSpeakingStudents] = useState<SpeakingStudent[] | null>(null);
   const [myLogs, setMyLogs] = useState<LogRow[] | null>(null);
+  const [bookings, setBookings] = useState<BookingRow[] | null>(null);
   const [logClass, setLogClass] = useState("");
   const [logDate, setLogDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [logContent, setLogContent] = useState("");
@@ -335,6 +344,7 @@ function TeacherDesk({ name, onSignOut, onOpenAttempt }: { name: string; onSignO
     api<PendingReview[]>("/api/teacher/review", undefined, "GET").then((r) => setPending(r.ok && r.data ? r.data : []));
     api<SpeakingStudent[]>("/api/teacher/speaking", undefined, "GET").then((r) => setSpeakingStudents(r.ok && r.data ? r.data : []));
     api<LogRow[]>("/api/teacher/log", undefined, "GET").then((r) => setMyLogs(r.ok && r.data ? r.data : []));
+    api<BookingRow[]>("/api/teacher/bookings", undefined, "GET").then((r) => setBookings(r.ok && r.data ? r.data : []));
   }, []);
 
   useEffect(load, [load]);
@@ -408,7 +418,7 @@ function TeacherDesk({ name, onSignOut, onOpenAttempt }: { name: string; onSignO
           <SectionTitle kicker="What was taught" title="Class log" />
         </div>
         <p className="mb-3 text-sm font-bold" style={{ color: C.soft }}>
-          Record what you teach in every session. Your center admin, Mr. Ahmed, reads these logs to follow each class's progress.
+          Record what you teach in every session. The Admin reads these logs to follow each class's progress.
         </p>
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl p-3" style={{ background: "#FDF6EA" }}>
           <select value={logClass} onChange={(e) => setLogClass(e.target.value)} className="rounded-xl border-2 px-3 py-2 text-sm font-bold outline-none" style={{ borderColor: C.line, color: C.ink }}>
@@ -436,6 +446,31 @@ function TeacherDesk({ name, onSignOut, onOpenAttempt }: { name: string; onSignO
         )}
       </Card>
 
+      {/* booked classes: hours your students reserved with you */}
+      <Card className="mt-5 p-6">
+        <div className="flex items-center gap-2">
+          <CalendarDays color={C.teal} />
+          <SectionTitle kicker="Hours your students reserved" title="Booked classes" />
+        </div>
+        {!bookings ? (
+          <div className="flex justify-center py-6"><Spinner /></div>
+        ) : bookings.length === 0 ? (
+          <p className="py-2 text-center font-bold" style={{ color: C.soft }}>
+            No booked classes yet. Keep your availability up to date below, and your students can book the hours they need.
+          </p>
+        ) : (
+          <div className="grid gap-2">
+            {bookings.map((b) => (
+              <div key={b.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
+                <span className="text-sm font-extrabold" style={{ color: C.ink }}>{b.studentName}</span>
+                <Chip color={C.amber}>{new Date(new Date(b.preferredAt).getTime() + 8 * 60 * 60 * 1000).toUTCString().slice(0, 22)} center time, one full hour</Chip>
+                <Chip color={b.source === "INVITE" ? C.violet : C.teal}>{b.source === "INVITE" ? "from the center's invitation" : "booked on their own"}</Chip>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
       {/* availability: defines the bookable slots students can pick */}
       <Card className="mt-5 p-6">
         <div className="flex items-center gap-2">
@@ -443,7 +478,7 @@ function TeacherDesk({ name, onSignOut, onOpenAttempt }: { name: string; onSignO
           <SectionTitle kicker="When students can book you" title="My availability" />
         </div>
         <p className="mb-3 text-sm font-bold" style={{ color: C.soft }}>
-          Set the weekly hours when you take sessions. When the center asks a student to book, only these hours are selectable; every other slot is dimmed with "sorry, your teacher is not available".
+          Set the weekly hours when you take classes. Your students can book as many of those hours as they need, any time, and every slot outside them is dimmed with "sorry, your teacher is not available".
         </p>
         <AvailabilityPanel />
       </Card>

@@ -93,7 +93,7 @@ export const CERT_QUESTIONS: CertQuestion[] = [
     options: [
       "Until the student buys the book",
       "Until the student retakes the diagnostic three times",
-      "Until Mr. Ahmed approves it manually",
+      "Until the Admin approves it manually",
       "Until the teacher runs the live speaking interview and records the six scores",
     ],
     answer: 3,
@@ -121,7 +121,7 @@ export const CERT_QUESTIONS: CertQuestion[] = [
       "Only the students' mistakes, sent to their parents",
     ],
     answer: 2,
-    why: "Every session ends with a class log: the date and what you taught. Mr. Ahmed reads these logs.",
+    why: "Every session ends with a class log: the date and what you taught. The Admin reads these logs.",
   },
   {
     id: 10,
@@ -130,10 +130,10 @@ export const CERT_QUESTIONS: CertQuestion[] = [
       "You and the center admin together",
       "The whole teaching team",
       "The student's parents",
-      "Only the center admin, Mr. Ahmed. Teachers never see it",
+      "Only the Admin. Teachers never see it",
     ],
     answer: 3,
-    why: "Student feedback is confidential. Only Mr. Ahmed reads it; teachers have no way to see it.",
+    why: "Student feedback is confidential. Only the Admin reads it; teachers have no way to see it.",
   },
   {
     id: 11,
