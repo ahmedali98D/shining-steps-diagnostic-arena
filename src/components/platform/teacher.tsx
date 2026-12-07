@@ -235,9 +235,24 @@ function CertGate({ name, initial, onPass, onSignOut }: { name: string; initial:
         <Card className="p-8 text-center">
           <Mascot size={90} mood="think" />
           <h2 className="mt-2 text-xl font-black" style={{ color: C.ink }}>Certification not granted</h2>
-          <p className="mt-2 text-sm font-bold" style={{ color: C.soft }}>
-            Both attempts are used. Please study the Teacher Training Booklet and the DDA Platform Guide, then ask Mr. Ahmed to reset your attempts.
-          </p>
+          <div className="mt-3 rounded-2xl p-4 text-left text-sm font-bold leading-relaxed" style={{ background: "#FDF6EA", color: C.ink, border: `1px solid ${C.line}` }}>
+            <p>
+              Dear colleague, we sincerely appreciate the time and effort you invested in both attempts, and we are grateful for your interest in joining the Shining Steps Academy teaching team.
+            </p>
+            <p className="mt-2">
+              The certification assessment exists for one reason only: our students deserve a teacher who has fully absorbed the Shining Steps academic system, the Digital Diagnostic Assessment, the ladder of books, and the live speaking interview. The pass mark of 10 out of 12 reflects the standard we hold ourselves to at the center.
+            </p>
+            <p className="mt-2">
+              After careful review, we must respectfully inform you that, at this time, you are not yet ready to teach under the Shining Steps name, and the teacher desk remains closed. This is not a judgment of your character or your potential; it is a matter of academic readiness.
+            </p>
+            <p className="mt-2">
+              The path forward is clear: study the Teacher Training Booklet and the DDA Platform Guide from cover to cover, take notes, and test yourself against their content. When you feel genuinely prepared, write to Mr. Ahmed and ask him to reset your certification attempts. We look forward to welcoming you properly prepared.
+            </p>
+            <p className="mt-2" style={{ color: C.soft }}>
+              With respect and encouragement,<br />
+              Mr. Ahmed Ali, ESL Center at PCLICK, Inc., Panglao, Bohol
+            </p>
+          </div>
           <div className="mt-4"><BigButton onClick={onSignOut} color={C.coral}>Sign out</BigButton></div>
         </Card>
       </div>
