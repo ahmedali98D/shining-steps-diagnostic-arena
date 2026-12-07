@@ -201,11 +201,8 @@ export default function Home() {
               </>
             ) : (
               <>
-                <button onClick={() => go("auth")} className="rounded-xl px-4 py-2 text-sm font-extrabold" style={{ background: "#EFE3D3", color: C.ink }}>
+                <button onClick={() => go("auth")} className="rounded-xl px-4 py-2 text-sm font-extrabold text-white" style={{ background: C.teal }}>
                   Sign in
-                </button>
-                <button onClick={() => go("auth")} className="rounded-xl px-4 py-2 text-sm font-extrabold text-white" style={{ background: C.coral }}>
-                  Start free <ArrowRight size={15} className="ml-1 inline" />
                 </button>
               </>
             )}

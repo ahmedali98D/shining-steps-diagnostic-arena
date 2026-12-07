@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Download, LogOut, School, ShieldCheck } from "lucide-react";
+import { Download, Lock, LogOut, NotebookPen, School, ShieldCheck, Users } from "lucide-react";
 import { Bar, BigButton, Card, C, Chip, Mascot, SectionTitle, Spinner, api } from "./kit";
 import { SKILL_META, Skill } from "@/lib/questions/types";
 
@@ -22,6 +22,48 @@ interface AdminUser {
   xp: number;
   streak: number;
   classes: string[];
+}
+
+interface TClassStudent {
+  id: string;
+  name: string;
+  email: string;
+  xp: number;
+  streak: number;
+  lastAttempt: { id: string; mode: string; fluencyPct: number | null; overallLevel: number | null; bandCode: string | null; finishedAt: string | null } | null;
+}
+
+interface TClass {
+  id: string;
+  name: string;
+  code: string;
+  teacher: string;
+  students: TClassStudent[];
+}
+
+interface SpeakRow {
+  id: string;
+  speaking: { level: number; teacher: string } | null;
+}
+
+interface LogRow {
+  id: string;
+  logDate: string;
+  content: string;
+  createdAt: string;
+  className: string;
+  classCode: string;
+  teacherName: string;
+}
+
+interface FbRow {
+  id: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+  studentName: string;
+  className: string | null;
+  teacherName: string | null;
 }
 
 interface AdminStats {
@@ -64,6 +106,10 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
   const [cName, setCName] = useState("");
   const [cCode, setCCode] = useState("");
   const [cTeacher, setCTeacher] = useState("");
+  const [tClasses, setTClasses] = useState<TClass[] | null>(null);
+  const [speakingMap, setSpeakingMap] = useState<Record<string, { level: number; teacher: string } | null>>({});
+  const [logs, setLogs] = useState<LogRow[] | null>(null);
+  const [feedbacks, setFeedbacks] = useState<FbRow[] | null>(null);
 
   const load = useCallback(() => {
     api<AdminStats>("/api/admin/stats", undefined, "GET").then((r) => setStats(r.ok && r.data ? r.data : null));
@@ -72,6 +118,14 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
   const loadMgmt = useCallback(() => {
     api<AdminUser[]>("/api/admin/users", undefined, "GET").then((r) => setUsers(r.ok && r.data ? r.data : null));
     api<AdminClass[]>("/api/admin/classes", undefined, "GET").then((r) => setClassList(r.ok && r.data ? r.data : null));
+    api<TClass[]>("/api/teacher/classes", undefined, "GET").then((r) => setTClasses(r.ok && r.data ? r.data : null));
+    api<SpeakRow[]>("/api/teacher/speaking", undefined, "GET").then((r) => {
+      const m: Record<string, { level: number; teacher: string } | null> = {};
+      if (r.ok && r.data) for (const s of r.data) m[s.id] = s.speaking ? { level: s.speaking.level, teacher: s.speaking.teacher } : null;
+      setSpeakingMap(m);
+    });
+    api<LogRow[]>("/api/admin/logs", undefined, "GET").then((r) => setLogs(r.ok && r.data ? r.data : null));
+    api<FbRow[]>("/api/admin/feedback", undefined, "GET").then((r) => setFeedbacks(r.ok && r.data ? r.data : null));
   }, []);
 
   useEffect(load, [load]);
@@ -240,6 +294,134 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
             </div>
           </div>
         </div>
+      </Card>
+
+      {/* Micromanagement: teachers -> classes -> every student */}
+      <Card className="mt-5 p-6">
+        <div className="flex items-center gap-2">
+          <Users color={C.teal} />
+          <SectionTitle kicker="Center microscope" title="Teachers, classes and every student" />
+        </div>
+        {!tClasses ? (
+          <div className="flex justify-center py-6"><Spinner /></div>
+        ) : (
+          <div className="grid gap-4">
+            {(users ?? []).filter((u) => u.role === "TEACHER").map((t) => {
+              const mine = tClasses.filter((c) => c.teacher === t.name);
+              return (
+                <div key={t.id} className="rounded-2xl p-4" style={{ background: "#F6F2FA", border: `1px solid ${C.line}` }}>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-black" style={{ color: C.ink }}>{t.name}</span>
+                    <Chip color={C.violet}>{mine.length} class{mine.length === 1 ? "" : "es"}</Chip>
+                  </div>
+                  {mine.length === 0 && <div className="mt-2 text-xs font-bold" style={{ color: C.soft }}>No classes assigned yet.</div>}
+                  {mine.map((c) => (
+                    <div key={c.id} className="mt-3 rounded-xl bg-white p-3" style={{ border: `1px solid ${C.line}` }}>
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-extrabold" style={{ color: C.ink }}>{c.name}</span>
+                        <Chip color={C.violet}>Code: {c.code}</Chip>
+                      </div>
+                      <div className="mt-2 grid gap-2">
+                        {c.students.length === 0 && <div className="text-xs font-bold" style={{ color: C.soft }}>No students yet.</div>}
+                        {c.students.map((st) => {
+                          const sp = speakingMap[st.id];
+                          return (
+                            <div key={st.id} className="flex flex-wrap items-center gap-2 rounded-lg px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
+                              <span className="text-sm font-extrabold" style={{ color: C.ink }}>{st.name}</span>
+                              {st.lastAttempt ? (
+                                <>
+                                  <Chip color={C.teal}>L{st.lastAttempt.overallLevel ?? "-"} - {st.lastAttempt.fluencyPct ?? 0}% fluency</Chip>
+                                  <Chip color={st.lastAttempt.bandCode === "EXCELLENT" ? C.teal : st.lastAttempt.bandCode === "REPEAT" ? C.coral : "#E8A200"}>{st.lastAttempt.bandCode?.replace("_", " ").toLowerCase()}</Chip>
+                                  <span className="text-xs font-bold" style={{ color: C.soft }}>{st.lastAttempt.finishedAt ? new Date(st.lastAttempt.finishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : ""}</span>
+                                  <a href={`/api/admin/report/${st.id}`} className="rounded-lg px-3 py-1.5 text-xs font-extrabold text-white" style={{ background: C.coral }}>Parent PDF</a>
+                                </>
+                              ) : (
+                                <Chip color="#B9A98F">No diagnostic yet</Chip>
+                              )}
+                              <Chip color={sp ? "#6B4FA0" : "#B9A98F"}>{sp ? `Speaking L${sp.level} by ${sp.teacher}` : "Speaking pending"}</Chip>
+                              <span className="text-xs font-bold" style={{ color: C.soft }}>{st.xp} XP - {st.streak}d streak</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
+            {(() => {
+              const inClass = new Set((tClasses ?? []).flatMap((c) => c.students.map((s) => s.id)));
+              const loose = (users ?? []).filter((u) => u.role === "STUDENT" && !inClass.has(u.id));
+              if (loose.length === 0) return null;
+              return (
+                <div className="rounded-2xl p-4" style={{ background: "#FDF6EA", border: `1px solid ${C.line}` }}>
+                  <div className="text-sm font-black" style={{ color: C.ink }}>Students without a class</div>
+                  <div className="mt-2 grid gap-2">
+                    {loose.map((s) => (
+                      <div key={s.id} className="flex items-center gap-2 rounded-lg px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
+                        <span className="text-sm font-extrabold" style={{ color: C.ink }}>{s.name}</span>
+                        <span className="text-xs font-bold" style={{ color: C.soft }}>{s.email}</span>
+                        <Chip color={C.coral}>unassigned</Chip>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        )}
+      </Card>
+
+      {/* class logs */}
+      <Card className="mt-5 p-6">
+        <div className="flex items-center gap-2">
+          <NotebookPen color={C.teal} />
+          <SectionTitle kicker="What was taught" title="Class logs (all teachers)" />
+        </div>
+        {!logs ? (
+          <div className="flex justify-center py-6"><Spinner /></div>
+        ) : logs.length === 0 ? (
+          <p className="font-bold" style={{ color: C.soft }}>No class logs yet.</p>
+        ) : (
+          <div className="grid gap-2">
+            {logs.map((l) => (
+              <div key={l.id} className="rounded-xl bg-white px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
+                <div className="text-xs font-extrabold" style={{ color: C.violet }}>{l.logDate} - {l.className} ({l.classCode}) - by {l.teacherName}</div>
+                <div className="text-sm font-bold" style={{ color: C.ink }}>{l.content}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {/* confidential feedback */}
+      <Card className="mt-5 p-6">
+        <div className="flex items-center gap-2">
+          <Lock color={C.violet} />
+          <SectionTitle kicker="Eyes only: yours" title="Confidential student feedback" />
+        </div>
+        <div className="mb-3 rounded-xl px-3 py-2 text-xs font-extrabold" style={{ background: "#F6F2FA", color: "#6B4FA0" }}>
+          Only you can read these. Teachers have no way to see this data.
+        </div>
+        {!feedbacks ? (
+          <div className="flex justify-center py-6"><Spinner /></div>
+        ) : feedbacks.length === 0 ? (
+          <p className="font-bold" style={{ color: C.soft }}>No feedback submitted yet.</p>
+        ) : (
+          <div className="grid gap-2">
+            {feedbacks.map((f) => (
+              <div key={f.id} className="rounded-xl bg-white px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-extrabold" style={{ color: C.ink }}>{f.studentName}</span>
+                  <Chip color="#E8A200">{f.rating}/5 stars</Chip>
+                  <span className="text-xs font-bold" style={{ color: C.soft }}>{f.className || "no class"}{f.teacherName ? ` - about ${f.teacherName}` : ""}</span>
+                  <span className="ml-auto text-xs font-bold" style={{ color: C.soft }}>{new Date(f.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>
+                </div>
+                <div className="text-sm font-bold" style={{ color: C.ink }}>{f.comment}</div>
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
 
       {!stats ? (

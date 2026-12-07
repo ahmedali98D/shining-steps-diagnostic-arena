@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Flame, History, LogOut, Mic, Play, RefreshCcw, Rocket, Star, Trophy } from "lucide-react";
+import { Flame, History, Lock, LogOut, Mic, Play, RefreshCcw, Rocket, Star, Trophy } from "lucide-react";
 import { BigButton, Bar, Card, C, Chip, Ladder, Mascot, Ring, SectionTitle, SkillChip, Spinner, api } from "./kit";
 import { SKILLS, SKILL_META, Skill } from "@/lib/questions/types";
 import { BADGES, RANKS, badgeDef, rankFor } from "@/lib/gamification";
@@ -44,6 +44,10 @@ export default function StudentHome({
 }) {
   const [attempts, setAttempts] = useState<AttemptSummary[] | null>(null);
   const [view, setView] = useState<"home" | "history">("home");
+  const [rating, setRating] = useState(0);
+  const [fbText, setFbText] = useState("");
+  const [fbMsg, setFbMsg] = useState("");
+  const [fbBusy, setFbBusy] = useState(false);
 
   const load = useCallback(() => {
     api<AttemptSummary[]>("/api/attempts", undefined, "GET").then((res) => {
@@ -53,6 +57,18 @@ export default function StudentHome({
   }, []);
 
   useEffect(load, [load]);
+
+  const sendFeedback = async () => {
+    setFbBusy(true);
+    setFbMsg("");
+    const res = await api<{ submitted: boolean }>("/api/student/feedback", { rating, comment: fbText });
+    setFbBusy(false);
+    if (res.ok) {
+      setFbMsg("Thank you! Your note is safely with Mr. Ahmed only.");
+      setFbText("");
+      setRating(0);
+    } else setFbMsg(res.error || "Could not send the feedback");
+  };
 
   const user = me.user;
   const rank = rankFor(user.xp);
@@ -253,6 +269,32 @@ export default function StudentHome({
               {RANKS.map((rk) => (
                 <Chip key={rk.name} color={user.xp >= rk.min ? C.teal : "#B9A98F"}>{rk.name} ({rk.min})</Chip>
               ))}
+            </div>
+          </Card>
+
+          {/* confidential feedback */}
+          <Card className="mt-5 p-6">
+            <div className="flex items-center gap-2">
+              <Lock size={20} color={C.violet} />
+              <SectionTitle kicker="Private note to the center" title="Your class feedback" />
+            </div>
+            <div className="rounded-2xl px-4 py-3 text-sm font-bold" style={{ background: "#F6F2FA", color: "#6B4FA0" }}>
+              <Lock size={13} className="mr-1 inline" /> Confidential: only the center admin, Mr. Ahmed, can read this. Your teachers cannot see it.
+            </div>
+            <div className="mt-3">
+              <div className="mb-1 text-xs font-extrabold" style={{ color: C.soft }}>How are your classes going?</div>
+              <div className="flex gap-1">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button key={n} onClick={() => setRating(n)} className="p-1" title={`${n} star${n > 1 ? "s" : ""}`}>
+                    <Star size={26} color={n <= rating ? "#E8A200" : "#D8CBB8"} fill={n <= rating ? "#FFC53D" : "none"} />
+                  </button>
+                ))}
+              </div>
+            </div>
+            <textarea value={fbText} onChange={(e) => setFbText(e.target.value)} rows={3} placeholder="Tell the center what you think: the lessons, the teacher, what helps you, what could be better..." className="mt-3 w-full rounded-2xl border-2 px-4 py-3 font-bold outline-none" style={{ borderColor: C.line, color: C.ink }} />
+            <div className="mt-2 flex items-center gap-3">
+              <BigButton onClick={sendFeedback} disabled={fbBusy || rating === 0} color={C.violet}>Send privately</BigButton>
+              {fbMsg && <span className="text-sm font-bold" style={{ color: fbMsg.startsWith("Thank") ? C.teal : C.coral }}>{fbMsg}</span>}
             </div>
           </Card>
         </>

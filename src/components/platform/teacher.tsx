@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CheckCheck, ClipboardList, LogOut, Mic, Users } from "lucide-react";
+import { CheckCheck, ClipboardList, LogOut, Mic, NotebookPen, Users } from "lucide-react";
 import { BigButton, Bar, Card, C, Chip, Mascot, SectionTitle, SkillChip, Spinner, api } from "./kit";
 import { SKILL_META, Skill } from "@/lib/questions/types";
 import { CRITERIA, CRITERIA_ANCHORS, cefrOfLevel, kitFor } from "@/lib/interviewKits";
@@ -45,18 +45,47 @@ interface SpeakingStudent {
   } | null;
 }
 
+interface LogRow {
+  id: string;
+  logDate: string;
+  content: string;
+  createdAt: string;
+  className: string;
+  classCode: string;
+  teacherName: string;
+}
+
 export default function TeacherHome({ name, onSignOut, onOpenAttempt }: { name: string; onSignOut: () => void; onOpenAttempt: (id: string) => void }) {
   const [classes, setClasses] = useState<ClassData[] | null>(null);
   const [pending, setPending] = useState<PendingReview[] | null>(null);
   const [speakingStudents, setSpeakingStudents] = useState<SpeakingStudent[] | null>(null);
+  const [myLogs, setMyLogs] = useState<LogRow[] | null>(null);
+  const [logClass, setLogClass] = useState("");
+  const [logDate, setLogDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [logContent, setLogContent] = useState("");
+  const [logMsg, setLogMsg] = useState("");
+  const [logBusy, setLogBusy] = useState(false);
 
   const load = useCallback(() => {
     api<ClassData[]>("/api/teacher/classes", undefined, "GET").then((r) => setClasses(r.ok && r.data ? r.data : []));
     api<PendingReview[]>("/api/teacher/review", undefined, "GET").then((r) => setPending(r.ok && r.data ? r.data : []));
     api<SpeakingStudent[]>("/api/teacher/speaking", undefined, "GET").then((r) => setSpeakingStudents(r.ok && r.data ? r.data : []));
+    api<LogRow[]>("/api/teacher/log", undefined, "GET").then((r) => setMyLogs(r.ok && r.data ? r.data : []));
   }, []);
 
   useEffect(load, [load]);
+
+  const saveLog = async () => {
+    setLogBusy(true);
+    setLogMsg("");
+    const res = await api<{ id: string }>("/api/teacher/log", { classId: logClass, logDate, content: logContent });
+    setLogBusy(false);
+    if (res.ok) {
+      setLogMsg("Saved to the class log.");
+      setLogContent("");
+      load();
+    } else setLogMsg(res.error || "Could not save the log");
+  };
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
@@ -105,6 +134,41 @@ export default function TeacherHome({ name, onSignOut, onOpenAttempt }: { name: 
           <div className="flex justify-center py-6"><Spinner /></div>
         ) : (
           <SpeakingPanel students={speakingStudents} onDone={load} />
+        )}
+      </Card>
+
+      {/* class log */}
+      <Card className="mt-5 p-6">
+        <div className="flex items-center gap-2">
+          <NotebookPen color={C.teal} />
+          <SectionTitle kicker="What was taught" title="Class log" />
+        </div>
+        <p className="mb-3 text-sm font-bold" style={{ color: C.soft }}>
+          Record what you teach in every session. Your center admin, Mr. Ahmed, reads these logs to follow each class's progress.
+        </p>
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl p-3" style={{ background: "#FDF6EA" }}>
+          <select value={logClass} onChange={(e) => setLogClass(e.target.value)} className="rounded-xl border-2 px-3 py-2 text-sm font-bold outline-none" style={{ borderColor: C.line, color: C.ink }}>
+            <option value="">Choose the class</option>
+            {(classes ?? []).map((cl) => (
+              <option key={cl.id} value={cl.id}>{cl.name} ({cl.code})</option>
+            ))}
+          </select>
+          <input type="date" value={logDate} onChange={(e) => setLogDate(e.target.value)} className="rounded-xl border-2 px-3 py-2 text-sm font-bold outline-none" style={{ borderColor: C.line, color: C.ink }} />
+          <input value={logContent} onChange={(e) => setLogContent(e.target.value)} placeholder="What did you teach? e.g. Level 2 Unit 1, past tense practice" className="min-w-[240px] flex-1 rounded-xl border-2 px-3 py-2 text-sm font-bold outline-none" style={{ borderColor: C.line, color: C.ink }} />
+          <BigButton onClick={saveLog} disabled={logBusy} color={C.teal}>Save log</BigButton>
+          {logMsg && <span className="text-sm font-bold" style={{ color: logMsg === "Saved to the class log." ? C.teal : C.coral }}>{logMsg}</span>}
+        </div>
+        {!myLogs ? null : myLogs.length === 0 ? (
+          <p className="py-2 text-center font-bold" style={{ color: C.soft }}>No entries yet - log your first session above.</p>
+        ) : (
+          <div className="grid gap-2">
+            {myLogs.map((l) => (
+              <div key={l.id} className="rounded-xl bg-white px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
+                <div className="text-xs font-extrabold" style={{ color: C.violet }}>{l.logDate} - {l.className} ({l.classCode})</div>
+                <div className="text-sm font-bold" style={{ color: C.ink }}>{l.content}</div>
+              </div>
+            ))}
+          </div>
         )}
       </Card>
 
