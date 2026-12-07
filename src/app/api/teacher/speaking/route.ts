@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { requireRole } from "@/lib/session";
+import { requireCertifiedTeacher } from "@/lib/session";
 import { ok, fail, handleError } from "@/lib/api";
 import { clampCriterion, deriveSpeakingLevel, CriteriaScores } from "@/lib/speaking";
 import { CRITERIA } from "@/lib/interviewKits";
@@ -8,7 +8,7 @@ import { CRITERIA } from "@/lib/interviewKits";
 /** GET: the teacher's students and their speaking-assessment status (pending first). */
 export async function GET() {
   try {
-    const teacher = await requireRole("TEACHER", "ADMIN");
+    const teacher = await requireCertifiedTeacher();
     let studentIds: string[] | undefined;
     if (teacher.role === "TEACHER") {
       const myClasses = await db.class.findMany({ where: { teacherId: teacher.id } });
@@ -65,7 +65,7 @@ export async function GET() {
 /** POST: save a live speaking interview with the six-criterion rubric. */
 export async function POST(req: NextRequest) {
   try {
-    const teacher = await requireRole("TEACHER", "ADMIN");
+    const teacher = await requireCertifiedTeacher();
     const body = await req.json();
     const studentId = String(body.studentId || "");
     const kitLevel = Math.max(0, Math.min(8, Number(body.kitLevel ?? 3)));

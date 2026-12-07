@@ -1,10 +1,10 @@
 import { db } from "@/lib/db";
-import { requireRole } from "@/lib/session";
+import { requireCertifiedTeacher } from "@/lib/session";
 import { ok, handleError } from "@/lib/api";
 
 export async function GET() {
   try {
-    const user = await requireRole("TEACHER", "ADMIN");
+    const user = await requireCertifiedTeacher();
     const isTeacher = user.role === "TEACHER";
     const classes = await db.class.findMany({
       where: isTeacher ? { teacherId: user.id } : {},

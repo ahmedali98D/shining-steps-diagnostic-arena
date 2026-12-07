@@ -1,12 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Flame, History, Lock, LogOut, Mic, Play, RefreshCcw, Rocket, Star, Trophy } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CalendarDays, Flame, History, Lock, LogOut, Mic, Play, RefreshCcw, Rocket, Star, Trophy } from "lucide-react";
 import { BigButton, Bar, Card, C, Chip, Ladder, Mascot, Ring, SectionTitle, SkillChip, Spinner, api } from "./kit";
 import { SKILLS, SKILL_META, Skill } from "@/lib/questions/types";
 import { BADGES, RANKS, badgeDef, rankFor } from "@/lib/gamification";
 
 const SYSTEM_SKILLS: Skill[] = ["reading", "listening", "writing"];
+
+// Everything on the booking popup runs in center time (Philippines, GMT+8),
+// so the teacher availability matches no matter where the student lives.
+const CENTER_OFFSET_MIN = 8 * 60;
 
 interface AttemptSummary {
   id: string;
@@ -31,6 +35,33 @@ interface Me {
   classes: { id: string; name: string; code: string; teacher: string }[];
 }
 
+interface Inbox {
+  feedbackReq: { id: string; message: string } | null;
+  sessionReq: { id: string; note: string; teacherName: string } | null;
+  availability: { weekday: number; startMin: number; endMin: number }[];
+  slotStart: number;
+  slotEnd: number;
+}
+
+function centerWeekday(dateStr: string): number {
+  // weekday of the chosen calendar date in center time (GMT+8)
+  return new Date(`${dateStr}T00:00:00+08:00`).getUTCDay();
+}
+
+function centerSlotIso(dateStr: string, minutes: number): string {
+  // the exact instant of "dateStr at HH:MM center time" as a UTC ISO string
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  const hh = String(h).padStart(2, "0");
+  const mm = String(m).padStart(2, "0");
+  return new Date(`${dateStr}T${hh}:${mm}:00+08:00`).toISOString();
+}
+
+function prettySlot(iso: string): string {
+  const d = new Date(new Date(iso).getTime() + CENTER_OFFSET_MIN * 60 * 1000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")} at ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} center time`;
+}
+
 export default function StudentHome({
   me,
   onStart,
@@ -48,6 +79,11 @@ export default function StudentHome({
   const [fbText, setFbText] = useState("");
   const [fbMsg, setFbMsg] = useState("");
   const [fbBusy, setFbBusy] = useState(false);
+  const [inbox, setInbox] = useState<Inbox | null>(null);
+  const dismissedRef = useRef<Set<string>>(new Set());
+  const [tcReason, setTcReason] = useState("");
+  const [tcMsg, setTcMsg] = useState("");
+  const [tcBusy, setTcBusy] = useState(false);
 
   const load = useCallback(() => {
     api<AttemptSummary[]>("/api/attempts", undefined, "GET").then((res) => {
@@ -56,7 +92,19 @@ export default function StudentHome({
     });
   }, []);
 
+  const pollInbox = useCallback(() => {
+    api<Inbox>("/api/student/inbox", undefined, "GET").then((res) => {
+      if (res.ok && res.data) setInbox(res.data);
+      else setInbox({ feedbackReq: null, sessionReq: null, availability: [], slotStart: 420, slotEnd: 1260 });
+    });
+  }, []);
+
   useEffect(load, [load]);
+  useEffect(() => {
+    pollInbox();
+    const t = setInterval(pollInbox, 15000);
+    return () => clearInterval(t);
+  }, [pollInbox]);
 
   const sendFeedback = async () => {
     setFbBusy(true);
@@ -70,6 +118,17 @@ export default function StudentHome({
     } else setFbMsg(res.error || "Could not send the feedback");
   };
 
+  const sendTeacherChange = async () => {
+    setTcBusy(true);
+    setTcMsg("");
+    const res = await api<{ submitted: boolean }>("/api/student/teacher-change", { reason: tcReason });
+    setTcBusy(false);
+    if (res.ok) {
+      setTcMsg("Sent. Only Mr. Ahmed will read your reason, and he will talk with you about it.");
+      setTcReason("");
+    } else setTcMsg(res.error || "Could not send the request");
+  };
+
   const user = me.user;
   const rank = rankFor(user.xp);
   const lastFull = attempts?.find((a) => a.mode === "FULL");
@@ -78,8 +137,40 @@ export default function StudentHome({
 
   const skillOf = (s: Skill) => lastFull?.skills?.find((x) => x.skill === s);
 
+  // which popup shows first: feedback, then booking
+  const showFeedbackPopup = Boolean(inbox?.feedbackReq && !dismissedRef.current.has(inbox.feedbackReq.id));
+  const showSessionPopup = Boolean(inbox?.sessionReq && !showFeedbackPopup && !dismissedRef.current.has(inbox.sessionReq.id));
+
+  const closePopup = (id: string) => {
+    dismissedRef.current.add(id);
+    setInbox((b) => (b ? { ...b } : b));
+  };
+
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
+      {/* popups from the center */}
+      {inbox?.feedbackReq && showFeedbackPopup && (
+        <FeedbackPopup
+          req={inbox.feedbackReq}
+          onClose={() => closePopup(inbox.feedbackReq!.id)}
+          onDone={() => {
+            if (inbox.feedbackReq) closePopup(inbox.feedbackReq.id);
+            pollInbox();
+          }}
+        />
+      )}
+      {inbox?.sessionReq && showSessionPopup && (
+        <SessionPopup
+          req={inbox.sessionReq}
+          inbox={inbox}
+          onClose={() => closePopup(inbox.sessionReq!.id)}
+          onDone={() => {
+            if (inbox.sessionReq) closePopup(inbox.sessionReq.id);
+            pollInbox();
+          }}
+        />
+      )}
+
       {/* top bar */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -120,6 +211,11 @@ export default function StudentHome({
                 {fluency !== null ? `Level ${overall} climber` : "Ready for takeoff"}
               </div>
               {lastFull && <div className="text-xs font-bold" style={{ color: C.soft }}>{lastFull.bandCode?.replace("_", " ").toLowerCase()} last run</div>}
+              {lastFull && (
+                <a href="/api/student/report" className="mt-3 inline-block rounded-xl px-3 py-2 text-xs font-extrabold text-white" style={{ background: C.coral }}>
+                  My parent report (PDF)
+                </a>
+              )}
             </Card>
 
             <Card className="p-6 md:col-span-2">
@@ -259,6 +355,13 @@ export default function StudentHome({
                 </div>
                 <Chip color={C.teal}>+{attempts[0].xpEarned} XP</Chip>
               </button>
+              {attempts[0].mode === "FULL" && (
+                <div className="mt-3">
+                  <a href="/api/student/report" className="inline-block rounded-xl px-4 py-2 text-sm font-extrabold text-white" style={{ background: C.coral }}>
+                    Download my one-page report to share at home
+                  </a>
+                </div>
+              )}
             </Card>
           )}
 
@@ -295,6 +398,22 @@ export default function StudentHome({
             <div className="mt-2 flex items-center gap-3">
               <BigButton onClick={sendFeedback} disabled={fbBusy || rating === 0} color={C.violet}>Send privately</BigButton>
               {fbMsg && <span className="text-sm font-bold" style={{ color: fbMsg.startsWith("Thank") ? C.teal : C.coral }}>{fbMsg}</span>}
+            </div>
+          </Card>
+
+          {/* teacher change request */}
+          <Card className="mt-5 p-6">
+            <div className="flex items-center gap-2">
+              <History size={20} color={C.teal} />
+              <SectionTitle kicker="Your comfort comes first" title="Thinking about a different teacher?" />
+            </div>
+            <div className="rounded-2xl px-4 py-3 text-sm font-bold" style={{ background: "#FDF6EA", color: "#B25E02" }}>
+              <Lock size={13} className="mr-1 inline" /> Your reason is confidential. Only Mr. Ahmed reads it. Your teachers never see it, and it will never affect your grades.
+            </div>
+            <textarea value={tcReason} onChange={(e) => setTcReason(e.target.value)} rows={3} placeholder="Write your reason in your own words. A few honest sentences are perfect..." className="mt-3 w-full rounded-2xl border-2 px-4 py-3 font-bold outline-none" style={{ borderColor: C.line, color: C.ink }} />
+            <div className="mt-2 flex items-center gap-3">
+              <BigButton onClick={sendTeacherChange} disabled={tcBusy || tcReason.trim().length < 10} color={C.teal}>Send to Mr. Ahmed</BigButton>
+              {tcMsg && <span className="text-sm font-bold" style={{ color: tcMsg.startsWith("Sent") ? C.teal : C.coral }}>{tcMsg}</span>}
             </div>
           </Card>
         </>
@@ -349,6 +468,229 @@ export default function StudentHome({
           )}
         </Card>
       )}
+    </div>
+  );
+}
+
+// ---------------- popup: requested feedback ----------------
+function FeedbackPopup({ req, onClose, onDone }: { req: { id: string; message: string }; onClose: () => void; onDone: () => void }) {
+  const [teacherScore, setTeacherScore] = useState(0);
+  const [curriculumScore, setCurriculumScore] = useState(0);
+  const [atmosphereScore, setAtmosphereScore] = useState(0);
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [sent, setSent] = useState(false);
+
+  const submit = async () => {
+    setBusy(true);
+    setError("");
+    const res = await api<{ submitted: boolean }>("/api/student/inbox", {
+      type: "FEEDBACK",
+      requestId: req.id,
+      teacherScore,
+      curriculumScore,
+      atmosphereScore,
+      comment,
+    });
+    setBusy(false);
+    if (res.ok) setSent(true);
+    else setError(res.error || "Could not send");
+  };
+
+  return (
+    <Overlay>
+      <Card className="w-full max-w-lg p-6">
+        {sent ? (
+          <div className="py-4 text-center">
+            <Mascot size={92} mood="cheer" />
+            <div className="mt-2 text-lg font-black" style={{ color: C.teal }}>Thank you! Your answers flew to Mr. Ahmed.</div>
+            <p className="mt-1 text-sm font-bold" style={{ color: C.soft }}>They are confidential: teachers never see them.</p>
+            <div className="mt-4"><BigButton onClick={onDone} color={C.teal}>Back to my dashboard</BigButton></div>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center gap-3">
+              <Mascot size={48} mood="cheer" />
+              <div>
+                <div className="text-lg font-black" style={{ fontFamily: "var(--font-baloo), 'Baloo 2', sans-serif", color: C.ink }}>A quick mission from the center!</div>
+                <div className="text-xs font-extrabold" style={{ color: C.soft }}>Mr. Ahmed wants to hear from you.</div>
+              </div>
+            </div>
+            <p className="mt-3 rounded-2xl px-4 py-3 text-sm font-bold" style={{ background: "#F6F2FA", color: C.ink }}>{req.message}</p>
+            <div className="mt-3 grid gap-3">
+              <StarRow label="Your teacher" score={teacherScore} setScore={setTeacherScore} />
+              <StarRow label="The lessons and materials" score={curriculumScore} setScore={setCurriculumScore} />
+              <StarRow label="The class atmosphere" score={atmosphereScore} setScore={setAtmosphereScore} />
+            </div>
+            <div className="mt-3 rounded-2xl px-3 py-2 text-xs font-extrabold" style={{ background: "#F6F2FA", color: "#6B4FA0" }}>
+              <Lock size={12} className="mr-1 inline" /> Confidential: only Mr. Ahmed reads this. Your teachers never see it.
+            </div>
+            <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={3} placeholder="Anything you want to tell the center? A few words are enough..." className="mt-3 w-full rounded-2xl border-2 px-4 py-3 font-bold outline-none" style={{ borderColor: C.line, color: C.ink }} />
+            {error && <p className="mt-2 text-sm font-bold" style={{ color: C.coral }}>{error}</p>}
+            <div className="mt-4 flex items-center gap-3">
+              <BigButton onClick={submit} disabled={busy || !teacherScore || !curriculumScore || !atmosphereScore || comment.trim().length < 3} color={C.violet}>
+                {busy ? "Sending..." : "Send my answers"}
+              </BigButton>
+              <button onClick={onClose} className="text-sm font-extrabold underline" style={{ color: C.soft }}>Maybe later</button>
+            </div>
+          </>
+        )}
+      </Card>
+    </Overlay>
+  );
+}
+
+function StarRow({ label, score, setScore }: { label: string; score: number; setScore: (n: number) => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="min-w-[190px] text-sm font-extrabold" style={{ color: C.ink }}>{label}</span>
+      <div className="flex gap-1">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button key={n} onClick={() => setScore(n)} className="p-0.5" title={`${n} star${n > 1 ? "s" : ""}`}>
+            <Star size={24} color={n <= score ? "#E8A200" : "#D8CBB8"} fill={n <= score ? "#FFC53D" : "none"} />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ---------------- popup: session booking with dimmed unavailable slots ----------------
+function SessionPopup({ req, inbox, onClose, onDone }: { req: { id: string; note: string; teacherName: string }; inbox: Inbox; onClose: () => void; onDone: () => void }) {
+  const [date, setDate] = useState("");
+  const [slot, setSlot] = useState<number | null>(null);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [sent, setSent] = useState(false);
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const weekday = date ? centerWeekday(date) : null;
+  const window = weekday !== null ? inbox.availability.find((a) => a.weekday === weekday) || null : null;
+
+  const slots: number[] = [];
+  for (let m = inbox.slotStart; m <= inbox.slotEnd; m += 30) slots.push(m);
+
+  const pickable = (m: number) => Boolean(window && m >= window.startMin && m < window.endMin);
+
+  const label = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+  const submit = async () => {
+    if (!date || slot === null) return;
+    setBusy(true);
+    setError("");
+    const res = await api<{ submitted: boolean }>("/api/student/inbox", {
+      type: "SESSION",
+      requestId: req.id,
+      slot: centerSlotIso(date, slot),
+      note,
+    });
+    setBusy(false);
+    if (res.ok) setSent(true);
+    else setError(res.error || "Could not send");
+  };
+
+  return (
+    <Overlay>
+      <Card className="max-h-[92vh] w-full max-w-xl overflow-y-auto p-6">
+        {sent ? (
+          <div className="py-4 text-center">
+            <Mascot size={92} mood="cheer" />
+            <div className="mt-2 text-lg font-black" style={{ color: C.teal }}>Your preferred time is on its way!</div>
+            <p className="mt-1 text-sm font-bold" style={{ color: C.soft }}>
+              {date && slot !== null ? `You picked ${date} at ${label(slot)} center time. The center will confirm your session with ${req.teacherName}.` : ""}
+            </p>
+            <div className="mt-4"><BigButton onClick={onDone} color={C.teal}>Back to my dashboard</BigButton></div>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center gap-3">
+              <Mascot size={48} mood="cheer" />
+              <div>
+                <div className="text-lg font-black" style={{ fontFamily: "var(--font-baloo), 'Baloo 2', sans-serif", color: C.ink }}>Time to book your session!</div>
+                <div className="text-xs font-extrabold" style={{ color: C.soft }}>Pick a date and a time that suit you with {req.teacherName}.</div>
+              </div>
+            </div>
+            {req.note && <p className="mt-3 rounded-2xl px-4 py-3 text-sm font-bold" style={{ background: "#E4F2EE", color: C.ink }}>{req.note}</p>}
+
+            <div className="mt-4">
+              <div className="mb-1 text-xs font-extrabold" style={{ color: C.soft }}>1. Choose a day</div>
+              <input
+                type="date"
+                value={date}
+                min={todayStr}
+                onChange={(e) => {
+                  setDate(e.target.value);
+                  setSlot(null);
+                }}
+                className="rounded-xl border-2 px-3 py-2 text-sm font-bold outline-none"
+                style={{ borderColor: C.line, color: C.ink }}
+              />
+            </div>
+
+            {date && (
+              <div className="mt-4">
+                <div className="mb-1 text-xs font-extrabold" style={{ color: C.soft }}>2. Choose a time (center time, Philippines GMT+8)</div>
+                {window ? (
+                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+                    {slots.map((m) => {
+                      const ok = pickable(m);
+                      const chosen = slot === m;
+                      return (
+                        <button
+                          key={m}
+                          disabled={!ok}
+                          title={ok ? `Book ${label(m)}` : "Sorry, your teacher is not available at this time"}
+                          onClick={() => setSlot(m)}
+                          className="rounded-lg px-1 py-2 text-[11px] font-extrabold"
+                          style={{
+                            background: chosen ? C.teal : ok ? "#E4F2EE" : "#F1EAE0",
+                            color: chosen ? "#fff" : ok ? C.teal : "#B9A98F",
+                            border: `1px solid ${chosen ? C.teal : ok ? C.teal : C.line}`,
+                            cursor: ok ? "pointer" : "not-allowed",
+                            opacity: ok ? 1 : 0.55,
+                          }}
+                        >
+                          {label(m)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-xl px-3 py-3 text-sm font-bold" style={{ background: "#FFEAE2", color: C.coral }}>
+                    Sorry, your teacher is not available on this day. Try another day.
+                  </div>
+                )}
+                <div className="mt-1 text-[11px] font-bold" style={{ color: C.soft }}>
+                  Lit slots are free. Dimmed slots are outside your teacher's hours.
+                </div>
+              </div>
+            )}
+
+            <div className="mt-4">
+              <div className="mb-1 text-xs font-extrabold" style={{ color: C.soft }}>3. Anything the center should know? (optional)</div>
+              <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="e.g. after my football training on Wednesdays..." className="w-full rounded-2xl border-2 px-4 py-3 font-bold outline-none" style={{ borderColor: C.line, color: C.ink }} />
+            </div>
+
+            {error && <p className="mt-2 text-sm font-bold" style={{ color: C.coral }}>{error}</p>}
+            <div className="mt-4 flex items-center gap-3">
+              <BigButton onClick={submit} disabled={busy || !date || slot === null} color={C.teal}>
+                <CalendarDays size={18} /> {busy ? "Sending..." : "Send my preferred time"}
+              </BigButton>
+              <button onClick={onClose} className="text-sm font-extrabold underline" style={{ color: C.soft }}>Maybe later</button>
+            </div>
+          </>
+        )}
+      </Card>
+    </Overlay>
+  );
+}
+
+function Overlay({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm">
+      {children}
     </div>
   );
 }

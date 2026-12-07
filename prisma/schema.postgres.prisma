@@ -37,6 +37,15 @@ model User {
   classLogsTaught          ClassLog[]           @relation("ClassLogTeacher")
   feedbackGiven            Feedback[]           @relation("FeedbackStudent")
   feedbackReceived         Feedback[]           @relation("FeedbackTeacher")
+  certPassed               Boolean              @default(false) // teacher certification quiz passed
+  certAttempts             Int                  @default(0) // attempts used (max 2, admin can reset)
+  availability             TeacherAvailability[] @relation("TeacherAvailability")
+  feedbackRequests         FeedbackRequest[]    @relation("FeedbackReqStudent")
+  feedbackResponses        FeedbackResponse[]   @relation("FeedbackResStudent")
+  sessionReqAsStudent      SessionRequest[]     @relation("SessionReqStudent")
+  sessionReqAsTeacher      SessionRequest[]     @relation("SessionReqTeacher")
+  tcrAsStudent             TeacherChangeRequest[] @relation("TcrStudent")
+  tcrAsCurrentTeacher      TeacherChangeRequest[] @relation("TcrTeacher")
 }
 
 model Class {
@@ -157,4 +166,84 @@ model Feedback {
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+}
+
+// Teacher certification quiz: two attempts, resettable only by the admin.
+// (Quiz state lives on User.certPassed / User.certAttempts.)
+
+// Weekly availability window of a teacher, used to dim unselectable slots
+// when a student books a session. weekday: 0 = Sunday ... 6 = Saturday.
+model TeacherAvailability {
+  id        String   @id @default(cuid())
+  teacherId String
+  teacher   User     @relation("TeacherAvailability", fields: [teacherId], references: [id])
+  weekday   Int
+  startMin  Int // minutes from midnight, e.g. 540 = 09:00
+  endMin    Int // minutes from midnight, e.g. 1020 = 17:00
+  updatedAt DateTime @updatedAt
+
+  @@unique([teacherId, weekday])
+}
+
+// The admin asks a student for feedback about their teacher, the curriculum
+// and the class atmosphere. Answers are readable by the admin only.
+model FeedbackRequest {
+  id        String            @id @default(cuid())
+  studentId String
+  student   User              @relation("FeedbackReqStudent", fields: [studentId], references: [id])
+  message   String            @default("")
+  status    String            @default("PENDING") // PENDING | DONE
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+  response  FeedbackResponse?
+
+  @@index([studentId, status])
+  @@index([status, createdAt])
+}
+
+model FeedbackResponse {
+  id              String          @id @default(cuid())
+  requestId       String          @unique
+  request         FeedbackRequest @relation(fields: [requestId], references: [id])
+  studentId       String
+  student         User            @relation("FeedbackResStudent", fields: [studentId], references: [id])
+  teacherScore    Int // 1-5
+  curriculumScore Int // 1-5
+  atmosphereScore Int // 1-5
+  comment         String          @default("")
+  createdAt       DateTime        @default(now())
+
+  @@index([createdAt])
+}
+
+// The admin asks a student to book their upcoming session: the student picks
+// a date and a time slot; slots outside the teacher availability are dimmed.
+model SessionRequest {
+  id          String    @id @default(cuid())
+  studentId   String
+  student     User      @relation("SessionReqStudent", fields: [studentId], references: [id])
+  teacherId   String
+  teacher     User      @relation("SessionReqTeacher", fields: [teacherId], references: [id])
+  status      String    @default("PENDING") // PENDING | DONE
+  preferredAt DateTime?
+  note        String    @default("")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([studentId, status])
+  @@index([status, createdAt])
+}
+
+// A student asks to change teachers. Reason is confidential: admin only.
+model TeacherChangeRequest {
+  id               String   @id @default(cuid())
+  studentId        String
+  student          User     @relation("TcrStudent", fields: [studentId], references: [id])
+  currentTeacherId String
+  currentTeacher   User     @relation("TcrTeacher", fields: [currentTeacherId], references: [id])
+  reason           String
+  status           String   @default("OPEN") // OPEN | RESOLVED
+  createdAt        DateTime @default(now())
+
+  @@index([status, createdAt])
 }

@@ -19,6 +19,8 @@ export async function GET() {
         role: true,
         xp: true,
         streak: true,
+        certPassed: true,
+        certAttempts: true,
         enrollments: { select: { class: { select: { code: true, name: true } } } },
         classesTaught: { select: { code: true, name: true } },
       },
@@ -31,6 +33,8 @@ export async function GET() {
         role: u.role,
         xp: u.xp,
         streak: u.streak,
+        certPassed: u.certPassed,
+        certAttempts: u.certAttempts,
         classes:
           u.role === "STUDENT"
             ? u.enrollments.map((e) => e.class.code)

@@ -1,8 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Download, Lock, LogOut, NotebookPen, School, ShieldCheck, Users } from "lucide-react";
-import { Bar, BigButton, Card, C, Chip, Mascot, SectionTitle, Spinner, api } from "./kit";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  BarChart3,
+  CalendarDays,
+  ChevronDown,
+  Download,
+  Lock,
+  LogOut,
+  Mail,
+  NotebookPen,
+  RotateCcw,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
+import { BigButton, Bar, Card, C, Chip, Mascot, SectionTitle, Spinner, api } from "./kit";
 import { SKILL_META, Skill } from "@/lib/questions/types";
 
 interface AdminClass {
@@ -21,6 +33,8 @@ interface AdminUser {
   role: string;
   xp: number;
   streak: number;
+  certPassed: boolean;
+  certAttempts: number;
   classes: string[];
 }
 
@@ -66,6 +80,33 @@ interface FbRow {
   teacherName: string | null;
 }
 
+interface CommData {
+  feedback: {
+    id: string;
+    studentName: string;
+    status: string;
+    createdAt: string;
+    response: { teacherScore: number; curriculumScore: number; atmosphereScore: number; comment: string; createdAt: string } | null;
+  }[];
+  sessions: {
+    id: string;
+    studentName: string;
+    teacherName: string;
+    status: string;
+    preferredAt: string | null;
+    note: string;
+    createdAt: string;
+  }[];
+  changes: {
+    id: string;
+    studentName: string;
+    currentTeacherName: string;
+    reason: string;
+    status: string;
+    createdAt: string;
+  }[];
+}
+
 interface AdminStats {
   students: number;
   teachers: number;
@@ -89,13 +130,32 @@ const BAND_COLORS: Record<string, string> = {
 
 const INP = "w-full rounded-xl border-2 px-3 py-2 text-sm font-bold outline-none";
 
+type SectionKey = "accounts" | "micro" | "comm" | "logs" | "voice" | "charts";
+
 export default function AdminHome({ name, onSignOut }: { name: string; onSignOut: () => void }) {
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [classList, setClassList] = useState<AdminClass[] | null>(null);
+  const [tClasses, setTClasses] = useState<TClass[] | null>(null);
+  const [speakingMap, setSpeakingMap] = useState<Record<string, { level: number; teacher: string } | null>>({});
+  const [logs, setLogs] = useState<LogRow[] | null>(null);
+  const [feedbacks, setFeedbacks] = useState<FbRow[] | null>(null);
+  const [comm, setComm] = useState<CommData | null>(null);
+
+  const [open, setOpen] = useState<Record<SectionKey, boolean>>({
+    accounts: false,
+    micro: false,
+    comm: false,
+    logs: false,
+    voice: false,
+    charts: false,
+  });
+  const loadedRef = useRef<Record<SectionKey, boolean>>({ accounts: false, micro: false, comm: false, logs: false, voice: false, charts: false });
+
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [msgOk, setMsgOk] = useState(false);
+  const [commStudent, setCommStudent] = useState("");
   const [suName, setSuName] = useState("");
   const [suEmail, setSuEmail] = useState("");
   const [suPass, setSuPass] = useState("");
@@ -106,10 +166,6 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
   const [cName, setCName] = useState("");
   const [cCode, setCCode] = useState("");
   const [cTeacher, setCTeacher] = useState("");
-  const [tClasses, setTClasses] = useState<TClass[] | null>(null);
-  const [speakingMap, setSpeakingMap] = useState<Record<string, { level: number; teacher: string } | null>>({});
-  const [logs, setLogs] = useState<LogRow[] | null>(null);
-  const [feedbacks, setFeedbacks] = useState<FbRow[] | null>(null);
 
   const load = useCallback(() => {
     api<AdminStats>("/api/admin/stats", undefined, "GET").then((r) => setStats(r.ok && r.data ? r.data : null));
@@ -118,22 +174,48 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
   const loadMgmt = useCallback(() => {
     api<AdminUser[]>("/api/admin/users", undefined, "GET").then((r) => setUsers(r.ok && r.data ? r.data : null));
     api<AdminClass[]>("/api/admin/classes", undefined, "GET").then((r) => setClassList(r.ok && r.data ? r.data : null));
+  }, []);
+
+  const loadMicro = useCallback(() => {
     api<TClass[]>("/api/teacher/classes", undefined, "GET").then((r) => setTClasses(r.ok && r.data ? r.data : null));
     api<SpeakRow[]>("/api/teacher/speaking", undefined, "GET").then((r) => {
       const m: Record<string, { level: number; teacher: string } | null> = {};
       if (r.ok && r.data) for (const s of r.data) m[s.id] = s.speaking ? { level: s.speaking.level, teacher: s.speaking.teacher } : null;
       setSpeakingMap(m);
     });
-    api<LogRow[]>("/api/admin/logs", undefined, "GET").then((r) => setLogs(r.ok && r.data ? r.data : null));
-    api<FbRow[]>("/api/admin/feedback", undefined, "GET").then((r) => setFeedbacks(r.ok && r.data ? r.data : null));
+  }, []);
+
+  const loadComm = useCallback(() => {
+    api<CommData>("/api/admin/requests", undefined, "GET").then((r) => setComm(r.ok && r.data ? r.data : null));
   }, []);
 
   useEffect(load, [load]);
-  useEffect(loadMgmt, [loadMgmt]);
+
+  // Every container fetches its own data the first time it is opened, so the
+  // page stays fast: one call on mount, the rest on demand.
+  const toggle = (key: SectionKey, extra?: () => void) => {
+    setOpen((o) => ({ ...o, [key]: !o[key] }));
+    if (!loadedRef.current[key]) {
+      loadedRef.current[key] = true;
+      if (key === "accounts") loadMgmt();
+      if (key === "micro") loadMicro();
+      if (key === "comm") {
+        loadComm();
+        if (!users) loadMgmt();
+      }
+      if (key === "logs") api<LogRow[]>("/api/admin/logs", undefined, "GET").then((r) => setLogs(r.ok && r.data ? r.data : null));
+      if (key === "voice") api<FbRow[]>("/api/admin/feedback", undefined, "GET").then((r) => setFeedbacks(r.ok && r.data ? r.data : null));
+    }
+    if (extra) extra();
+  };
+
+  const flash = (text: string, ok: boolean) => {
+    setMsg(text);
+    setMsgOk(ok);
+  };
 
   const makeUser = async (role: "STUDENT" | "TEACHER") => {
     setBusy(true);
-    setMsg("");
     const res = await api<{ name: string }>(
       "/api/admin/users",
       role === "STUDENT"
@@ -142,33 +224,52 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
     );
     setBusy(false);
     if (res.ok && res.data) {
-      setMsg(`${res.data.name} created as ${role.toLowerCase()}. Credentials are ready to share.`);
-      setMsgOk(true);
+      flash(`${res.data.name} created as ${role.toLowerCase()}. Credentials are ready to share.`, true);
       setSuName(""); setSuEmail(""); setSuPass(""); setSuClass("");
       setTName(""); setTEmail(""); setTPass("");
       loadMgmt();
       load();
-    } else {
-      setMsg(res.error || "Could not create the account");
-      setMsgOk(false);
-    }
+    } else flash(res.error || "Could not create the account", false);
   };
 
   const makeClass = async () => {
     setBusy(true);
-    setMsg("");
     const res = await api<{ code: string }>("/api/admin/classes", { name: cName, code: cCode, teacherId: cTeacher });
     setBusy(false);
     if (res.ok && res.data) {
-      setMsg(`Class created with join code ${res.data.code}.`);
-      setMsgOk(true);
+      flash(`Class created with join code ${res.data.code}.`, true);
       setCName(""); setCCode(""); setCTeacher("");
       loadMgmt();
       load();
-    } else {
-      setMsg(res.error || "Could not create the class");
-      setMsgOk(false);
-    }
+    } else flash(res.error || "Could not create the class", false);
+  };
+
+  const resetCert = async (userId: string, userName: string) => {
+    const res = await api<{ name: string }>("/api/admin/cert/reset", { userId });
+    if (res.ok) flash(`Certification reset for ${userName}. They can retake the quiz.`, true);
+    else flash(res.error || "Could not reset the certification", false);
+    loadMgmt();
+  };
+
+  const sendReq = async (type: "FEEDBACK" | "SESSION") => {
+    if (!commStudent) return flash("Choose the student first", false);
+    const res = await api<{ kind: string }>("/api/admin/requests", { type, studentId: commStudent });
+    if (res.ok) {
+      flash(
+        type === "FEEDBACK"
+          ? "Sent. The feedback popup will appear on the student's account."
+          : "Sent. The booking popup will appear on the student's account.",
+        true
+      );
+    } else flash(res.error || "Could not send the request", false);
+    loadComm();
+  };
+
+  const resolveChange = async (id: string) => {
+    const res = await api<{ resolved: boolean }>("/api/admin/requests", { id }, "PATCH");
+    if (res.ok) flash("Marked as resolved.", true);
+    else flash(res.error || "Could not resolve", false);
+    loadComm();
   };
 
   const exportCsv = () => {
@@ -185,6 +286,13 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
   };
 
   const maxLevel = Math.max(1, ...Object.values(stats?.levelDist || { 0: 1 }));
+  const teachers = (users ?? []).filter((u) => u.role === "TEACHER");
+  const students = (users ?? []).filter((u) => u.role === "STUDENT");
+  const pendingComm = (comm?.feedback.filter((f) => f.status === "PENDING").length ?? 0) + (comm?.sessions.filter((s) => s.status === "PENDING").length ?? 0);
+  const openChanges = comm?.changes.filter((c) => c.status === "OPEN").length ?? 0;
+
+  const fmtSlot = (iso: string | null) =>
+    iso ? new Date(iso).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
@@ -206,16 +314,37 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
         </div>
       </div>
 
-      {/* Sole Admin: full control of accounts, classes and join codes */}
-      <Card className="p-6">
-        <div className="flex items-center gap-2">
-          <ShieldCheck color={C.coral} />
-          <SectionTitle kicker="Sole Admin control" title="Accounts and classes" />
+      {/* at a glance: compact strip, always visible */}
+      {!stats ? (
+        <div className="flex min-h-[12vh] items-center justify-center"><Spinner /></div>
+      ) : (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+          <StatCard label="Students" value={stats.students} color={C.teal} />
+          <StatCard label="Teachers" value={stats.teachers} color={C.violet} />
+          <StatCard label="Classes" value={stats.classes} color={C.amber} />
+          <StatCard label="Completed runs" value={stats.attemptCount} color={C.coral} />
+          <StatCard label="Avg fluency" value={`${stats.avgFluency}%`} color={C.teal} />
         </div>
+      )}
+
+      {msg && (
+        <p className="mt-4 rounded-xl px-4 py-2.5 text-sm font-bold" style={{ background: msgOk ? "#E4F2EE" : "#FFEAE2", color: msgOk ? C.teal : C.coral }}>
+          {msg}
+        </p>
+      )}
+
+      {/* ---------------- 1. accounts and classes ---------------- */}
+      <Section
+        icon={<ShieldCheck size={20} color={C.coral} />}
+        kicker="Sole Admin control"
+        title="Accounts and classes"
+        badge={`${users?.length ?? "?"} accounts - ${classList?.length ?? "?"} classes`}
+        open={open.accounts}
+        onToggle={() => toggle("accounts")}
+      >
         <p className="mb-4 text-sm font-bold" style={{ color: C.soft }}>
           You create every account, class and join code yourself. Public self-registration is disabled platform-wide.
         </p>
-
         <div className="grid gap-4 md:grid-cols-3">
           <div className="rounded-2xl p-4" style={{ background: "#FDF6EA", border: `1px solid ${C.line}` }}>
             <div className="mb-2 text-sm font-extrabold" style={{ color: C.ink }}>New student account</div>
@@ -250,7 +379,7 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
               <input value={cCode} onChange={(e) => setCCode(e.target.value.toUpperCase())} placeholder="Join code, e.g. ELLAH1" className={INP} style={{ borderColor: C.line, color: C.ink }} />
               <select value={cTeacher} onChange={(e) => setCTeacher(e.target.value)} className={INP} style={{ borderColor: C.line, color: C.ink }}>
                 <option value="">Choose the teacher</option>
-                {(users ?? []).filter((u) => u.role === "TEACHER").map((u) => (
+                {teachers.map((u) => (
                   <option key={u.id} value={u.id}>{u.name}</option>
                 ))}
               </select>
@@ -258,12 +387,6 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
             </div>
           </div>
         </div>
-
-        {msg && (
-          <p className="mt-4 rounded-xl px-3 py-2 text-sm font-bold" style={{ background: msgOk ? "#E4F2EE" : "#FFEAE2", color: msgOk ? C.teal : C.coral }}>
-            {msg}
-          </p>
-        )}
 
         <div className="mt-5 grid gap-4 md:grid-cols-2">
           <div>
@@ -275,6 +398,25 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
                   <span className="text-xs font-bold" style={{ color: C.soft }}>{u.email}</span>
                   <Chip color={u.role === "ADMIN" ? C.coral : u.role === "TEACHER" ? C.violet : C.teal}>{u.role.toLowerCase()}</Chip>
                   {u.classes.map((code) => <Chip key={code} color={C.amber}>{code}</Chip>)}
+                  {u.role === "TEACHER" && (
+                    <>
+                      {u.certPassed ? (
+                        <Chip color={C.teal}>certified</Chip>
+                      ) : u.certAttempts >= 2 ? (
+                        <Chip color={C.coral}>quiz locked</Chip>
+                      ) : (
+                        <Chip color="#B25E02">quiz: {2 - u.certAttempts} attempt{2 - u.certAttempts === 1 ? "" : "s"} left</Chip>
+                      )}
+                      <button
+                        onClick={() => resetCert(u.id, u.name)}
+                        className="ml-auto inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-extrabold"
+                        style={{ background: "#F6F2FA", color: C.violet }}
+                        title="Give this teacher two fresh attempts"
+                      >
+                        <RotateCcw size={12} /> Reset quiz
+                      </button>
+                    </>
+                  )}
                 </div>
               ))}
               {users && users.length === 0 && <p className="font-bold" style={{ color: C.soft }}>No accounts yet.</p>}
@@ -294,60 +436,24 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
             </div>
           </div>
         </div>
-      </Card>
+      </Section>
 
-      {/* Micromanagement: teachers -> classes -> every student */}
-      <Card className="mt-5 p-6">
-        <div className="flex items-center gap-2">
-          <Users color={C.teal} />
-          <SectionTitle kicker="Center microscope" title="Teachers, classes and every student" />
-        </div>
+      {/* ---------------- 2. the microscope ---------------- */}
+      <Section
+        icon={<Users size={20} color={C.teal} />}
+        kicker="Center microscope"
+        title="Teachers, classes and every student"
+        badge={`${teachers.length || stats?.teachers || 0} teachers - ${students.length || stats?.students || 0} students`}
+        open={open.micro}
+        onToggle={() => toggle("micro")}
+      >
         {!tClasses ? (
           <div className="flex justify-center py-6"><Spinner /></div>
         ) : (
-          <div className="grid gap-4">
-            {(users ?? []).filter((u) => u.role === "TEACHER").map((t) => {
+          <div className="grid gap-3">
+            {teachers.map((t) => {
               const mine = tClasses.filter((c) => c.teacher === t.name);
-              return (
-                <div key={t.id} className="rounded-2xl p-4" style={{ background: "#F6F2FA", border: `1px solid ${C.line}` }}>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-black" style={{ color: C.ink }}>{t.name}</span>
-                    <Chip color={C.violet}>{mine.length} class{mine.length === 1 ? "" : "es"}</Chip>
-                  </div>
-                  {mine.length === 0 && <div className="mt-2 text-xs font-bold" style={{ color: C.soft }}>No classes assigned yet.</div>}
-                  {mine.map((c) => (
-                    <div key={c.id} className="mt-3 rounded-xl bg-white p-3" style={{ border: `1px solid ${C.line}` }}>
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-extrabold" style={{ color: C.ink }}>{c.name}</span>
-                        <Chip color={C.violet}>Code: {c.code}</Chip>
-                      </div>
-                      <div className="mt-2 grid gap-2">
-                        {c.students.length === 0 && <div className="text-xs font-bold" style={{ color: C.soft }}>No students yet.</div>}
-                        {c.students.map((st) => {
-                          const sp = speakingMap[st.id];
-                          return (
-                            <div key={st.id} className="flex flex-wrap items-center gap-2 rounded-lg px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
-                              <span className="text-sm font-extrabold" style={{ color: C.ink }}>{st.name}</span>
-                              {st.lastAttempt ? (
-                                <>
-                                  <Chip color={C.teal}>L{st.lastAttempt.overallLevel ?? "-"} - {st.lastAttempt.fluencyPct ?? 0}% fluency</Chip>
-                                  <Chip color={st.lastAttempt.bandCode === "EXCELLENT" ? C.teal : st.lastAttempt.bandCode === "REPEAT" ? C.coral : "#E8A200"}>{st.lastAttempt.bandCode?.replace("_", " ").toLowerCase()}</Chip>
-                                  <span className="text-xs font-bold" style={{ color: C.soft }}>{st.lastAttempt.finishedAt ? new Date(st.lastAttempt.finishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : ""}</span>
-                                  <a href={`/api/admin/report/${st.id}`} className="rounded-lg px-3 py-1.5 text-xs font-extrabold text-white" style={{ background: C.coral }}>Parent PDF</a>
-                                </>
-                              ) : (
-                                <Chip color="#B9A98F">No diagnostic yet</Chip>
-                              )}
-                              <Chip color={sp ? "#6B4FA0" : "#B9A98F"}>{sp ? `Speaking L${sp.level} by ${sp.teacher}` : "Speaking pending"}</Chip>
-                              <span className="text-xs font-bold" style={{ color: C.soft }}>{st.xp} XP - {st.streak}d streak</span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              );
+              return <TeacherBranch key={t.id} teacher={t} mine={mine} speakingMap={speakingMap} />;
             })}
             {(() => {
               const inClass = new Set((tClasses ?? []).flatMap((c) => c.students.map((s) => s.id)));
@@ -370,14 +476,131 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
             })()}
           </div>
         )}
-      </Card>
+      </Section>
 
-      {/* class logs */}
-      <Card className="mt-5 p-6">
-        <div className="flex items-center gap-2">
-          <NotebookPen color={C.teal} />
-          <SectionTitle kicker="What was taught" title="Class logs (all teachers)" />
+      {/* ---------------- 3. communication hub ---------------- */}
+      <Section
+        icon={<Mail size={20} color={C.violet} />}
+        kicker="From the center to every desk"
+        title="Communication hub"
+        badge={pendingComm + openChanges > 0 ? `${pendingComm + openChanges} waiting` : "all clear"}
+        open={open.comm}
+        onToggle={() => toggle("comm")}
+      >
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl p-4" style={{ background: "#F6F2FA" }}>
+          <span className="text-sm font-extrabold" style={{ color: C.ink }}>Send a popup to a student:</span>
+          <select value={commStudent} onChange={(e) => setCommStudent(e.target.value)} className="min-w-[220px] rounded-xl border-2 px-3 py-2 text-sm font-bold outline-none" style={{ borderColor: C.line, color: C.ink }}>
+            <option value="">Choose the student</option>
+            {students.map((s) => (
+              <option key={s.id} value={s.id}>{s.name}{s.classes.length ? ` (${s.classes.join(", ")})` : ""}</option>
+            ))}
+          </select>
+          <button onClick={() => sendReq("FEEDBACK")} disabled={busy} className="rounded-xl px-4 py-2 text-sm font-extrabold text-white" style={{ background: C.violet }}>
+            Ask for feedback
+          </button>
+          <button onClick={() => sendReq("SESSION")} disabled={busy} className="inline-flex items-center gap-1 rounded-xl px-4 py-2 text-sm font-extrabold text-white" style={{ background: C.teal }}>
+            <CalendarDays size={15} /> Ask to book a session
+          </button>
+          <span className="text-xs font-bold" style={{ color: C.soft }}>
+            The popup appears on the student's account within seconds, and again at their next sign-in.
+          </span>
         </div>
+
+        {!comm ? (
+          <div className="flex justify-center py-6"><Spinner /></div>
+        ) : (
+          <div className="grid gap-5">
+            {/* session bookings */}
+            <div>
+              <div className="mb-2 flex items-center gap-2 text-xs font-extrabold uppercase tracking-widest" style={{ color: C.soft }}>
+                <CalendarDays size={13} /> Session bookings ({comm.sessions.length})
+              </div>
+              <div className="grid gap-2">
+                {comm.sessions.map((s) => (
+                  <div key={s.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
+                    <span className="text-sm font-extrabold" style={{ color: C.ink }}>{s.studentName}</span>
+                    <Chip color={C.teal}>with {s.teacherName}</Chip>
+                    {s.status === "DONE" && s.preferredAt ? (
+                      <Chip color={C.amber}>{fmtSlot(s.preferredAt)}</Chip>
+                    ) : (
+                      <Chip color="#B25E02">waiting for the student to pick a slot</Chip>
+                    )}
+                    {s.note && <span className="text-xs font-bold" style={{ color: C.soft }}>Note: {s.note}</span>}
+                  </div>
+                ))}
+                {comm.sessions.length === 0 && <p className="font-bold" style={{ color: C.soft }}>No session bookings yet.</p>}
+              </div>
+            </div>
+
+            {/* requested feedback answers - eyes only */}
+            <div>
+              <div className="mb-2 flex items-center gap-2 text-xs font-extrabold uppercase tracking-widest" style={{ color: C.soft }}>
+                <Lock size={13} /> Requested feedback, eyes only ({comm.feedback.filter((f) => f.response).length})
+              </div>
+              <div className="grid gap-2">
+                {comm.feedback.map((f) => (
+                  <div key={f.id} className="rounded-xl bg-white px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-extrabold" style={{ color: C.ink }}>{f.studentName}</span>
+                      {f.response ? (
+                        <>
+                          <Chip color={C.violet}>teacher {f.response.teacherScore}/5</Chip>
+                          <Chip color={C.teal}>curriculum {f.response.curriculumScore}/5</Chip>
+                          <Chip color={C.amber}>atmosphere {f.response.atmosphereScore}/5</Chip>
+                          <span className="ml-auto text-xs font-bold" style={{ color: C.soft }}>{new Date(f.response.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>
+                        </>
+                      ) : (
+                        <Chip color="#B25E02">popup sent, answer pending</Chip>
+                      )}
+                    </div>
+                    {f.response?.comment && <div className="mt-1 text-sm font-bold" style={{ color: C.ink }}>{f.response.comment}</div>}
+                  </div>
+                ))}
+                {comm.feedback.length === 0 && <p className="font-bold" style={{ color: C.soft }}>No feedback requests yet.</p>}
+              </div>
+            </div>
+
+            {/* teacher change requests */}
+            <div>
+              <div className="mb-2 flex items-center gap-2 text-xs font-extrabold uppercase tracking-widest" style={{ color: C.soft }}>
+                <Users size={13} /> Teacher change requests ({comm.changes.length})
+              </div>
+              <div className="rounded-xl px-3 py-2 text-xs font-extrabold" style={{ background: "#FDF6EA", color: "#B25E02" }}>
+                Confidential reasons. Only you can read these; teachers never see them.
+              </div>
+              <div className="mt-2 grid gap-2">
+                {comm.changes.map((c) => (
+                  <div key={c.id} className="rounded-xl bg-white px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-extrabold" style={{ color: C.ink }}>{c.studentName}</span>
+                      <Chip color={C.coral}>leaving {c.currentTeacherName}</Chip>
+                      <Chip color={c.status === "OPEN" ? "#B25E02" : C.teal}>{c.status.toLowerCase()}</Chip>
+                      <span className="ml-auto text-xs font-bold" style={{ color: C.soft }}>{new Date(c.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>
+                      {c.status === "OPEN" && (
+                        <button onClick={() => resolveChange(c.id)} className="rounded-lg px-2.5 py-1 text-xs font-extrabold" style={{ background: "#E4F2EE", color: C.teal }}>
+                          Mark resolved
+                        </button>
+                      )}
+                    </div>
+                    <div className="mt-1 text-sm font-bold" style={{ color: C.ink }}>{c.reason}</div>
+                  </div>
+                ))}
+                {comm.changes.length === 0 && <p className="font-bold" style={{ color: C.soft }}>No teacher change requests.</p>}
+              </div>
+            </div>
+          </div>
+        )}
+      </Section>
+
+      {/* ---------------- 4. class logs ---------------- */}
+      <Section
+        icon={<NotebookPen size={20} color={C.teal} />}
+        kicker="What was taught"
+        title="Class logs (all teachers)"
+        badge={`${logs?.length ?? "?"} entries`}
+        open={open.logs}
+        onToggle={() => toggle("logs")}
+      >
         {!logs ? (
           <div className="flex justify-center py-6"><Spinner /></div>
         ) : logs.length === 0 ? (
@@ -392,14 +615,17 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
             ))}
           </div>
         )}
-      </Card>
+      </Section>
 
-      {/* confidential feedback */}
-      <Card className="mt-5 p-6">
-        <div className="flex items-center gap-2">
-          <Lock color={C.violet} />
-          <SectionTitle kicker="Eyes only: yours" title="Confidential student feedback" />
-        </div>
+      {/* ---------------- 5. confidential feedback ---------------- */}
+      <Section
+        icon={<Lock size={20} color={C.violet} />}
+        kicker="Eyes only: yours"
+        title="Confidential student feedback"
+        badge={`${feedbacks?.length ?? "?"} notes`}
+        open={open.voice}
+        onToggle={() => toggle("voice")}
+      >
         <div className="mb-3 rounded-xl px-3 py-2 text-xs font-extrabold" style={{ background: "#F6F2FA", color: "#6B4FA0" }}>
           Only you can read these. Teachers have no way to see this data.
         </div>
@@ -422,39 +648,34 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
             ))}
           </div>
         )}
-      </Card>
+      </Section>
 
-      {!stats ? (
-        <div className="flex min-h-[40vh] items-center justify-center"><Spinner /></div>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
-            <StatCard label="Students" value={stats.students} color={C.teal} />
-            <StatCard label="Teachers" value={stats.teachers} color={C.violet} />
-            <StatCard label="Classes" value={stats.classes} color={C.amber} />
-            <StatCard label="Completed runs" value={stats.attemptCount} color={C.coral} />
-            <StatCard label="Avg fluency" value={`${stats.avgFluency}%`} color={C.teal} />
+      {/* ---------------- 6. center analytics ---------------- */}
+      {stats && (
+        <Section
+          icon={<BarChart3 size={20} color={C.amber} />}
+          kicker="Center averages and the live feed"
+          title="Center analytics"
+          badge={`${stats.fullDiagnosticCount} full diagnostics`}
+          open={open.charts}
+          onToggle={() => toggle("charts")}
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            {stats.skillAverages.map((s) => (
+              <div key={s.skill} className="rounded-2xl p-4" style={{ background: SKILL_META[s.skill].soft }}>
+                <div className="flex items-center justify-between">
+                  <Chip color={SKILL_META[s.skill].color}>{SKILL_META[s.skill].label}</Chip>
+                  <span className="font-black" style={{ color: SKILL_META[s.skill].color }}>avg L{s.avgContinuous}</span>
+                </div>
+                <div className="mt-2"><Bar pct={(s.avgContinuous / 8) * 100} color={SKILL_META[s.skill].color} /></div>
+                <div className="mt-1 text-xs font-bold" style={{ color: C.soft }}>from {s.count} full diagnostics</div>
+              </div>
+            ))}
+            {stats.skillAverages.length === 0 && <p className="font-bold" style={{ color: C.soft }}>No full diagnostics yet.</p>}
           </div>
 
-          <Card className="mt-5 p-6">
-            <SectionTitle kicker="Center averages" title="Skill pillars across the center" />
-            <div className="grid gap-3 sm:grid-cols-2">
-              {stats.skillAverages.map((s) => (
-                <div key={s.skill} className="rounded-2xl p-4" style={{ background: SKILL_META[s.skill].soft }}>
-                  <div className="flex items-center justify-between">
-                    <Chip color={SKILL_META[s.skill].color}>{SKILL_META[s.skill].label}</Chip>
-                    <span className="font-black" style={{ color: SKILL_META[s.skill].color }}>avg L{s.avgContinuous}</span>
-                  </div>
-                  <div className="mt-2"><Bar pct={(s.avgContinuous / 8) * 100} color={SKILL_META[s.skill].color} /></div>
-                  <div className="mt-1 text-xs font-bold" style={{ color: C.soft }}>from {s.count} full diagnostics</div>
-                </div>
-              ))}
-              {stats.skillAverages.length === 0 && <p className="font-bold" style={{ color: C.soft }}>No full diagnostics yet.</p>}
-            </div>
-          </Card>
-
           <div className="mt-5 grid gap-4 md:grid-cols-2">
-            <Card className="p-6">
+            <div className="rounded-2xl p-4" style={{ border: `1px solid ${C.line}` }}>
               <SectionTitle kicker="Placement map" title="Students by level" />
               <div className="flex items-end gap-2 pt-2">
                 {Object.entries(stats.levelDist)
@@ -467,8 +688,8 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
                     </div>
                   ))}
               </div>
-            </Card>
-            <Card className="p-6">
+            </div>
+            <div className="rounded-2xl p-4" style={{ border: `1px solid ${C.line}` }}>
               <SectionTitle kicker="Verdicts" title="Advice bands given" />
               <div className="grid gap-2 pt-2">
                 {Object.entries(stats.bandDist).map(([band, n]) => (
@@ -479,14 +700,11 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
                 ))}
                 {Object.keys(stats.bandDist).length === 0 && <p className="font-bold" style={{ color: C.soft }}>No data yet.</p>}
               </div>
-            </Card>
+            </div>
           </div>
 
-          <Card className="mt-5 p-6">
-            <div className="flex items-center gap-2">
-              <School size={20} color={C.teal} />
-              <SectionTitle kicker="Live feed" title="Recent attempts" />
-            </div>
+          <div className="mt-5">
+            <SectionTitle kicker="Live feed" title="Recent attempts" />
             <div className="grid gap-2">
               {stats.recent.map((a) => (
                 <div key={a.id} className="flex min-w-0 flex-wrap items-center gap-3 rounded-xl bg-white px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
@@ -500,8 +718,121 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
               ))}
               {stats.recent.length === 0 && <p className="font-bold" style={{ color: C.soft }}>No attempts yet.</p>}
             </div>
-          </Card>
-        </>
+          </div>
+        </Section>
+      )}
+    </div>
+  );
+}
+
+// ---------------- collapsible container ----------------
+function Section({
+  icon,
+  kicker,
+  title,
+  badge,
+  open,
+  onToggle,
+  children,
+}: {
+  icon: React.ReactNode;
+  kicker: string;
+  title: string;
+  badge: string;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Card className="mt-4 overflow-hidden">
+      <button onClick={onToggle} className="flex w-full items-center gap-3 px-6 py-4 text-left transition-colors hover:bg-black/[0.02]">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl" style={{ background: "#FDF6EA" }}>
+          {icon}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-xs font-extrabold uppercase tracking-widest" style={{ color: C.coral }}>{kicker}</span>
+          <span className="block text-lg font-black leading-tight" style={{ fontFamily: "var(--font-baloo), 'Baloo 2', sans-serif", color: C.ink }}>{title}</span>
+        </span>
+        <Chip color={C.soft}>{badge}</Chip>
+        <ChevronDown size={20} color={C.soft} className="shrink-0 transition-transform duration-200" style={{ transform: open ? "rotate(180deg)" : "none" }} />
+      </button>
+      {open && <div className="border-t px-6 pb-6 pt-4" style={{ borderColor: C.line }}>{children}</div>}
+    </Card>
+  );
+}
+
+// ---------------- microscope: teacher -> class -> student ----------------
+function TeacherBranch({
+  teacher,
+  mine,
+  speakingMap,
+}: {
+  teacher: AdminUser;
+  mine: TClass[];
+  speakingMap: Record<string, { level: number; teacher: string } | null>;
+}) {
+  const [open, setOpen] = useState(false);
+  const studentCount = mine.reduce((s, c) => s + c.students.length, 0);
+  return (
+    <div className="rounded-2xl border-2" style={{ borderColor: open ? C.teal : C.line, background: open ? "#F6FBF9" : "#F6F2FA" }}>
+      <button onClick={() => setOpen(!open)} className="flex w-full flex-wrap items-center gap-2 px-4 py-3 text-left">
+        <ChevronDown size={16} color={C.soft} className="shrink-0 transition-transform" style={{ transform: open ? "rotate(180deg)" : "none" }} />
+        <span className="text-sm font-black" style={{ color: C.ink }}>{teacher.name}</span>
+        <Chip color={C.violet}>{mine.length} class{mine.length === 1 ? "" : "es"}</Chip>
+        <Chip color={C.teal}>{studentCount} student{studentCount === 1 ? "" : "s"}</Chip>
+        <Chip color={teacher.certPassed ? C.teal : teacher.certAttempts >= 2 ? C.coral : "#B25E02"}>
+          {teacher.certPassed ? "certified" : teacher.certAttempts >= 2 ? "quiz locked" : "quiz pending"}
+        </Chip>
+        <span className="ml-auto text-xs font-bold" style={{ color: C.soft }}>{open ? "close" : "open"}</span>
+      </button>
+      {open && (
+        <div className="px-4 pb-4">
+          {mine.length === 0 && <div className="text-xs font-bold" style={{ color: C.soft }}>No classes assigned yet.</div>}
+          {mine.map((c) => (
+            <ClassBranch key={c.id} cls={c} speakingMap={speakingMap} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ClassBranch({ cls, speakingMap }: { cls: TClass; speakingMap: Record<string, { level: number; teacher: string } | null> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-3 rounded-xl border" style={{ borderColor: C.line, background: "#fff" }}>
+      <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-2 px-3 py-2.5 text-left">
+        <ChevronDown size={14} color={C.soft} className="shrink-0 transition-transform" style={{ transform: open ? "rotate(180deg)" : "none" }} />
+        <span className="text-sm font-extrabold" style={{ color: C.ink }}>{cls.name}</span>
+        <Chip color={C.violet}>Code: {cls.code}</Chip>
+        <span className="ml-auto text-xs font-bold" style={{ color: C.soft }}>{cls.students.length} student{cls.students.length === 1 ? "" : "s"}</span>
+      </button>
+      {open && (
+        <div className="px-3 pb-3">
+          <div className="grid gap-2">
+            {cls.students.length === 0 && <div className="text-xs font-bold" style={{ color: C.soft }}>No students yet.</div>}
+            {cls.students.map((st) => {
+              const sp = speakingMap[st.id];
+              return (
+                <div key={st.id} className="flex flex-wrap items-center gap-2 rounded-lg px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
+                  <span className="text-sm font-extrabold" style={{ color: C.ink }}>{st.name}</span>
+                  {st.lastAttempt ? (
+                    <>
+                      <Chip color={C.teal}>L{st.lastAttempt.overallLevel ?? "-"} - {st.lastAttempt.fluencyPct ?? 0}% fluency</Chip>
+                      <Chip color={st.lastAttempt.bandCode === "EXCELLENT" ? C.teal : st.lastAttempt.bandCode === "REPEAT" ? C.coral : "#E8A200"}>{st.lastAttempt.bandCode?.replace("_", " ").toLowerCase()}</Chip>
+                      <span className="text-xs font-bold" style={{ color: C.soft }}>{st.lastAttempt.finishedAt ? new Date(st.lastAttempt.finishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : ""}</span>
+                      <a href={`/api/admin/report/${st.id}`} className="rounded-lg px-3 py-1.5 text-xs font-extrabold text-white" style={{ background: C.coral }}>Parent PDF</a>
+                    </>
+                  ) : (
+                    <Chip color="#B9A98F">No diagnostic yet</Chip>
+                  )}
+                  <Chip color={sp ? "#6B4FA0" : "#B9A98F"}>{sp ? `Speaking L${sp.level} by ${sp.teacher}` : "Speaking pending"}</Chip>
+                  <span className="text-xs font-bold" style={{ color: C.soft }}>{st.xp} XP - {st.streak}d streak</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       )}
     </div>
   );

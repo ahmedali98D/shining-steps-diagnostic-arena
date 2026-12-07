@@ -1,12 +1,12 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { requireRole } from "@/lib/session";
+import { requireCertifiedTeacher } from "@/lib/session";
 import { ok, fail, handleError } from "@/lib/api";
 
 /** Teacher grades an open writing/speaking submission. */
 export async function POST(req: NextRequest) {
   try {
-    const teacher = await requireRole("TEACHER", "ADMIN");
+    const teacher = await requireCertifiedTeacher();
     const body = await req.json();
     const responseId = String(body.responseId || "");
     const score = Math.max(0, Math.min(100, Number(body.score)));
@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
 /** List pending open submissions across the teacher's classes. */
 export async function GET() {
   try {
-    const teacher = await requireRole("TEACHER", "ADMIN");
+    const teacher = await requireCertifiedTeacher();
     let studentIds: string[] | undefined = undefined;
     if (teacher.role === "TEACHER") {
       const myClasses = await db.class.findMany({ where: { teacherId: teacher.id } });

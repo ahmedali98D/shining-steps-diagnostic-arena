@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CheckCheck, ClipboardList, LogOut, Mic, NotebookPen, Users } from "lucide-react";
+import { CheckCheck, ClipboardList, LogOut, Mic, NotebookPen, RefreshCcw, ShieldCheck, Users } from "lucide-react";
 import { BigButton, Bar, Card, C, Chip, Mascot, SectionTitle, SkillChip, Spinner, api } from "./kit";
 import { SKILL_META, Skill } from "@/lib/questions/types";
 import { CRITERIA, CRITERIA_ANCHORS, cefrOfLevel, kitFor } from "@/lib/interviewKits";
@@ -55,7 +55,256 @@ interface LogRow {
   teacherName: string;
 }
 
+interface CertStatus {
+  needed: boolean;
+  passed: boolean;
+  attempts: number;
+  remaining: number;
+  locked: boolean;
+  questions: { id: number; question: string; options: string[] }[];
+}
+
+interface CertResult {
+  passed: boolean;
+  score: number | null;
+  total?: number;
+  attempts: number;
+  remaining: number;
+  locked: boolean;
+  corrections?: { id: number; correct: boolean; why: string }[];
+}
+
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const TIME_OPTIONS: { min: number; label: string }[] = (() => {
+  const out: { min: number; label: string }[] = [];
+  for (let m = 6 * 60; m <= 22 * 60; m += 30) {
+    const h = Math.floor(m / 60);
+    const mm = m % 60;
+    out.push({ min: m, label: `${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}` });
+  }
+  return out;
+})();
+
 export default function TeacherHome({ name, onSignOut, onOpenAttempt }: { name: string; onSignOut: () => void; onOpenAttempt: (id: string) => void }) {
+  const [cert, setCert] = useState<CertStatus | null>(null);
+
+  useEffect(() => {
+    api<CertStatus>("/api/teacher/cert", undefined, "GET").then((r) => {
+      setCert(r.ok && r.data ? r.data : { needed: true, passed: false, attempts: 0, remaining: 2, locked: false, questions: [] });
+    });
+  }, []);
+
+  if (!cert) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <Spinner />
+      </div>
+    );
+  }
+
+  if (cert.needed) {
+    return (
+      <CertGate
+        name={name}
+        initial={cert}
+        onPass={() => setCert({ ...cert, needed: false, passed: true })}
+        onSignOut={onSignOut}
+      />
+    );
+  }
+
+  return <TeacherDesk name={name} onSignOut={onSignOut} onOpenAttempt={onOpenAttempt} />;
+}
+
+// ---------------- certification gate ----------------
+function CertGate({ name, initial, onPass, onSignOut }: { name: string; initial: CertStatus; onPass: () => void; onSignOut: () => void }) {
+  const [status, setStatus] = useState<CertStatus>(initial);
+  const [answers, setAnswers] = useState<Record<number, number>>({});
+  const [result, setResult] = useState<CertResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const answered = status.questions.filter((q) => answers[q.id] !== undefined).length;
+  const allAnswered = status.questions.length > 0 && answered === status.questions.length;
+
+  const submit = async () => {
+    setBusy(true);
+    setError("");
+    const res = await api<CertResult>("/api/teacher/cert", { answers });
+    setBusy(false);
+    if (res.ok && res.data) {
+      setResult(res.data);
+    } else {
+      setError(res.error || "Could not submit the quiz");
+    }
+  };
+
+  const reload = async () => {
+    setBusy(true);
+    const res = await api<CertStatus>("/api/teacher/cert", undefined, "GET");
+    setBusy(false);
+    if (res.ok && res.data) {
+      setStatus(res.data);
+      setAnswers({});
+      setResult(null);
+    }
+  };
+
+  if (result) {
+    if (result.passed) {
+      return (
+        <div className="mx-auto mt-10 max-w-2xl px-4">
+          <Card className="p-8 text-center">
+            <Mascot size={100} mood="cheer" />
+            <h2 className="mt-3 text-2xl font-black" style={{ fontFamily: "var(--font-baloo), 'Baloo 2', sans-serif", color: C.teal }}>
+              Certified. Welcome to the Teacher Desk, {name.split(" ")[0]}.
+            </h2>
+            <p className="mt-2 text-sm font-bold" style={{ color: C.soft }}>
+              You scored {result.score}/{result.total}. You understand the Shining Steps academic system, the DDA, the books and the speaking interview.
+            </p>
+            <div className="mt-5 flex justify-center">
+              <BigButton onClick={onPass} color={C.teal}>Enter the Teacher Desk <CheckCheck size={18} /></BigButton>
+            </div>
+          </Card>
+        </div>
+      );
+    }
+
+    if (result.locked) {
+      return (
+        <div className="mx-auto mt-10 max-w-2xl px-4">
+          <Card className="p-8 text-center">
+            <Mascot size={100} mood="think" />
+            <div className="mt-3 inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-extrabold" style={{ background: "#FFEAE2", color: C.coral }}>
+              <ShieldCheck size={14} /> Certification not granted
+            </div>
+            <h2 className="mt-3 text-xl font-black" style={{ fontFamily: "var(--font-baloo), 'Baloo 2', sans-serif", color: C.ink }}>
+              You are not ready to teach with Shining Steps Academy yet.
+            </h2>
+            <p className="mt-3 text-sm font-bold leading-relaxed" style={{ color: C.soft }}>
+              Thank you for your effort and for the two attempts you have given the certification. The result is clear: at this time, you are not ready to teach with Shining Steps Academy. This is not a judgment of your character; it is the professional standard that protects every student placed in your care.
+            </p>
+            <p className="mt-2 text-sm font-bold leading-relaxed" style={{ color: C.soft }}>
+              Please study the Shining Steps Teacher Training Booklet and the DDA Platform Guide seriously. When you feel truly prepared, ask Mr. Ahmed to reset your attempts, then try again.
+            </p>
+            <div className="mt-5 flex justify-center">
+              <BigButton onClick={onSignOut} color={C.coral}>Sign out</BigButton>
+            </div>
+          </Card>
+        </div>
+      );
+    }
+
+    // failed, but one attempt remains
+    const wrong = (result.corrections || []).filter((c) => !c.correct);
+    return (
+      <div className="mx-auto mt-10 max-w-2xl px-4">
+        <Card className="p-8">
+          <div className="text-center">
+            <Mascot size={90} mood="think" />
+            <h2 className="mt-2 text-xl font-black" style={{ fontFamily: "var(--font-baloo), 'Baloo 2', sans-serif", color: C.coral }}>
+              Not yet certified: {result.score}/{result.total}
+            </h2>
+            <p className="mt-2 text-sm font-bold" style={{ color: C.soft }}>
+              The pass mark is 10 of {result.total}. Please re-read the Shining Steps Teacher Training Booklet and the DDA Platform Guide carefully before your second and final attempt.
+            </p>
+          </div>
+          {wrong.length > 0 && (
+            <div className="mt-4 grid gap-2">
+              {wrong.map((w) => (
+                <div key={w.id} className="rounded-xl px-3 py-2 text-sm font-bold" style={{ background: "#FFF3D6", color: "#B25E02" }}>
+                  Question {w.id}: {w.why}
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <BigButton onClick={reload} disabled={busy} color={C.coral}>
+              <RefreshCcw size={16} /> I have re-read. Retake the quiz ({result.remaining} attempt{result.remaining === 1 ? "" : "s"} left)
+            </BigButton>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  // quiz screen
+  if (status.locked || status.questions.length === 0) {
+    return (
+      <div className="mx-auto mt-10 max-w-2xl px-4">
+        <Card className="p-8 text-center">
+          <Mascot size={90} mood="think" />
+          <h2 className="mt-2 text-xl font-black" style={{ color: C.ink }}>Certification not granted</h2>
+          <p className="mt-2 text-sm font-bold" style={{ color: C.soft }}>
+            Both attempts are used. Please study the Teacher Training Booklet and the DDA Platform Guide, then ask Mr. Ahmed to reset your attempts.
+          </p>
+          <div className="mt-4"><BigButton onClick={onSignOut} color={C.coral}>Sign out</BigButton></div>
+        </Card>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-3xl px-4 py-8">
+      <Card className="p-6">
+        <div className="flex items-center gap-3">
+          <Mascot size={54} color={C.violet} />
+          <div>
+            <div className="text-lg font-black" style={{ fontFamily: "var(--font-baloo), 'Baloo 2', sans-serif", color: C.ink }}>Shining Steps Teacher Certification</div>
+            <div className="text-xs font-extrabold" style={{ color: C.soft }}>One quiz, two attempts, before your first sign-in to the desk.</div>
+          </div>
+        </div>
+        <div className="mt-4 rounded-2xl p-4 text-sm font-bold leading-relaxed" style={{ background: "#F6F2FA", color: C.ink }}>
+          Welcome, {name.split(" ")[0]}. Before you meet your first class, the center needs to know that you truly understand how we work: the Shining Steps academic system, the Digital Diagnostic Assessment (DDA), the books, and above all the live speaking interview.
+          You have <b>{status.remaining} attempt{status.remaining === 1 ? "" : "s"}</b> and the pass mark is <b>10 of {status.questions.length}</b>. If an attempt is not enough, re-read the Teacher Training Booklet and the DDA Platform Guide carefully, then try again. Take your time; nothing is timed.
+        </div>
+
+        <div className="mt-5 grid gap-4">
+          {status.questions.map((q, qi) => (
+            <div key={q.id} className="rounded-2xl border-2 p-4" style={{ borderColor: C.line, background: "#fff" }}>
+              <div className="text-sm font-extrabold" style={{ color: C.ink }}>
+                {qi + 1}. {q.question}
+              </div>
+              <div className="mt-2 grid gap-1.5">
+                {q.options.map((opt, oi) => {
+                  const picked = answers[q.id] === oi;
+                  return (
+                    <button
+                      key={oi}
+                      onClick={() => setAnswers((a) => ({ ...a, [q.id]: oi }))}
+                      className="flex items-start gap-2 rounded-xl border-2 px-3 py-2 text-left text-sm font-bold transition-all"
+                      style={{
+                        borderColor: picked ? C.violet : C.line,
+                        background: picked ? "#F6F2FA" : "#fff",
+                        color: C.ink,
+                      }}
+                    >
+                      <span className="mt-0.5 inline-block h-3.5 w-3.5 shrink-0 rounded-full border-2" style={{ borderColor: picked ? C.violet : C.line, background: picked ? C.violet : "#fff" }} />
+                      <span>{opt}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <BigButton onClick={submit} disabled={!allAnswered || busy} color={C.violet}>
+            {busy ? "Checking..." : "Submit my certification attempt"}
+          </BigButton>
+          <span className="text-sm font-bold" style={{ color: allAnswered ? C.teal : C.soft }}>
+            {allAnswered ? "All questions answered." : `Answered ${answered} of ${status.questions.length}.`}
+          </span>
+        </div>
+        {error && <p className="mt-2 text-sm font-bold" style={{ color: C.coral }}>{error}</p>}
+      </Card>
+    </div>
+  );
+}
+
+// ---------------- the desk itself ----------------
+function TeacherDesk({ name, onSignOut, onOpenAttempt }: { name: string; onSignOut: () => void; onOpenAttempt: (id: string) => void }) {
   const [classes, setClasses] = useState<ClassData[] | null>(null);
   const [pending, setPending] = useState<PendingReview[] | null>(null);
   const [speakingStudents, setSpeakingStudents] = useState<SpeakingStudent[] | null>(null);
@@ -94,7 +343,7 @@ export default function TeacherHome({ name, onSignOut, onOpenAttempt }: { name: 
           <Mascot size={50} color={C.violet} />
           <div>
             <div className="text-lg font-black" style={{ fontFamily: "var(--font-baloo), 'Baloo 2', sans-serif", color: C.ink }}>Teacher Desk</div>
-            <div className="text-xs font-extrabold" style={{ color: C.soft }}>Welcome, {name}</div>
+            <div className="text-xs font-extrabold" style={{ color: C.soft }}>Welcome, {name} - certified</div>
           </div>
         </div>
         <button onClick={onSignOut} className="rounded-xl px-3 py-2 text-sm font-extrabold" style={{ background: "#FFEAE2", color: C.coral }}>
@@ -172,6 +421,18 @@ export default function TeacherHome({ name, onSignOut, onOpenAttempt }: { name: 
         )}
       </Card>
 
+      {/* availability: defines the bookable slots students can pick */}
+      <Card className="mt-5 p-6">
+        <div className="flex items-center gap-2">
+          <CheckCheck color={C.teal} />
+          <SectionTitle kicker="When students can book you" title="My availability" />
+        </div>
+        <p className="mb-3 text-sm font-bold" style={{ color: C.soft }}>
+          Set the weekly hours when you take sessions. When the center asks a student to book, only these hours are selectable; every other slot is dimmed with "sorry, your teacher is not available".
+        </p>
+        <AvailabilityPanel />
+      </Card>
+
       {/* classes */}
       <Card className="mt-5 p-6">
         <div className="flex items-center gap-2">
@@ -212,6 +473,9 @@ export default function TeacherHome({ name, onSignOut, onOpenAttempt }: { name: 
                           <button onClick={() => onOpenAttempt(st.lastAttempt!.id)} className="rounded-lg px-3 py-1.5 text-xs font-extrabold text-white" style={{ background: C.teal }}>
                             Open report
                           </button>
+                          <a href={`/api/teacher/report/${st.id}`} className="rounded-lg px-3 py-1.5 text-xs font-extrabold text-white" style={{ background: C.coral }}>
+                            Parent PDF
+                          </a>
                         </>
                       ) : (
                         <Chip color="#B9A98F">No diagnostic yet</Chip>
@@ -224,6 +488,92 @@ export default function TeacherHome({ name, onSignOut, onOpenAttempt }: { name: 
           </div>
         )}
       </Card>
+    </div>
+  );
+}
+
+// ---------------- availability panel ----------------
+function AvailabilityPanel() {
+  const [slots, setSlots] = useState<Record<number, { startMin: number; endMin: number } | null> | null>(null);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<{ weekday: number; startMin: number; endMin: number }[]>("/api/teacher/availability", undefined, "GET").then((r) => {
+      const map: Record<number, { startMin: number; endMin: number } | null> = {};
+      for (let d = 0; d < 7; d++) map[d] = null;
+      if (r.ok && r.data) for (const s of r.data) map[s.weekday] = { startMin: s.startMin, endMin: s.endMin };
+      setSlots(map);
+    });
+  }, []);
+
+  if (!slots) return <div className="flex justify-center py-4"><Spinner /></div>;
+
+  const setDay = (d: number, val: { startMin: number; endMin: number } | null) => {
+    setSlots((s) => ({ ...(s as Record<number, { startMin: number; endMin: number } | null>), [d]: val }));
+  };
+
+  const save = async () => {
+    setBusy(true);
+    setMsg("");
+    const payload = Object.entries(slots)
+      .filter(([, v]) => v && v.endMin > v.startMin)
+      .map(([d, v]) => ({ weekday: Number(d), startMin: v!.startMin, endMin: v!.endMin }));
+    const res = await api<{ saved: number }>("/api/teacher/availability", { slots: payload }, "PUT");
+    setBusy(false);
+    if (res.ok) setMsg(`Availability saved: ${res.data?.saved ?? payload.length} day${(res.data?.saved ?? payload.length) === 1 ? "" : "s"} bookable.`);
+    else setMsg(res.error || "Could not save the availability");
+  };
+
+  return (
+    <div>
+      <div className="grid gap-2">
+        {[1, 2, 3, 4, 5, 6, 0].map((d) => {
+          const v = slots[d];
+          return (
+            <div key={d} className="flex flex-wrap items-center gap-2 rounded-xl px-3 py-2" style={{ border: `1px solid ${C.line}`, background: v ? "#E4F2EE" : "#fff" }}>
+              <span className="w-24 text-sm font-extrabold" style={{ color: C.ink }}>{DAYS[d]}</span>
+              <button
+                onClick={() => setDay(d, v ? null : { startMin: 9 * 60, endMin: 17 * 60 })}
+                className="rounded-lg px-3 py-1.5 text-xs font-extrabold"
+                style={{ background: v ? C.teal : "#EFE3D3", color: v ? "#fff" : C.soft }}
+              >
+                {v ? "Available" : "Not available"}
+              </button>
+              {v && (
+                <>
+                  <select
+                    value={v.startMin}
+                    onChange={(e) => setDay(d, { ...v, startMin: Number(e.target.value) })}
+                    className="rounded-lg border-2 px-2 py-1.5 text-xs font-bold outline-none"
+                    style={{ borderColor: C.line, color: C.ink }}
+                  >
+                    {TIME_OPTIONS.map((t) => (
+                      <option key={t.min} value={t.min}>{t.label}</option>
+                    ))}
+                  </select>
+                  <span className="text-xs font-extrabold" style={{ color: C.soft }}>to</span>
+                  <select
+                    value={v.endMin}
+                    onChange={(e) => setDay(d, { ...v, endMin: Number(e.target.value) })}
+                    className="rounded-lg border-2 px-2 py-1.5 text-xs font-bold outline-none"
+                    style={{ borderColor: C.line, color: C.ink }}
+                  >
+                    {TIME_OPTIONS.map((t) => (
+                      <option key={t.min} value={t.min}>{t.label}</option>
+                    ))}
+                  </select>
+                  {v.endMin <= v.startMin && <span className="text-xs font-extrabold" style={{ color: C.coral }}>End must be after the start</span>}
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-3 flex items-center gap-3">
+        <BigButton onClick={save} disabled={busy} color={C.teal}>{busy ? "Saving..." : "Save availability"}</BigButton>
+        {msg && <span className="text-sm font-bold" style={{ color: msg.startsWith("Availability saved") ? C.teal : C.coral }}>{msg}</span>}
+      </div>
     </div>
   );
 }

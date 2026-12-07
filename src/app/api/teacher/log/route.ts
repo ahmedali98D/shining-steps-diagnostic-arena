@@ -1,13 +1,13 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { requireRole } from "@/lib/session";
+import { requireCertifiedTeacher } from "@/lib/session";
 import { ok, fail, handleError } from "@/lib/api";
 
 // Teachers keep a running log of what they teach in every class session.
 
 export async function GET() {
   try {
-    const teacher = await requireRole("TEACHER", "ADMIN");
+    const teacher = await requireCertifiedTeacher();
     const where = teacher.role === "TEACHER" ? { teacherId: teacher.id } : {};
     const logs = await db.classLog.findMany({
       where,
@@ -36,7 +36,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const teacher = await requireRole("TEACHER", "ADMIN");
+    const teacher = await requireCertifiedTeacher();
     const body = await req.json();
     const classId = String(body.classId || "").trim();
     const logDate = String(body.logDate || "").trim();

@@ -95,6 +95,25 @@ export async function requireRole(...roles: Role[]): Promise<SessionUser> {
   return user;
 }
 
+// Teachers must pass the Shining Steps certification quiz before they can use
+// any teacher API. The admin bypasses the check. Pass attempts (0-2) and the
+// passed flag live on the User row, so the gate survives sign-outs.
+export async function requireCertifiedTeacher(): Promise<SessionUser> {
+  const user = await requireRole("TEACHER", "ADMIN");
+  if (user.role === "ADMIN") return user;
+  const full = await db.user.findUnique({
+    where: { id: user.id },
+    select: { certPassed: true, certAttempts: true },
+  });
+  if (!full?.certPassed) {
+    throw new AuthError(
+      "Finish the Shining Steps certification quiz before using the Teacher Desk",
+      403
+    );
+  }
+  return user;
+}
+
 export class AuthError extends Error {
   status: number;
   constructor(message: string, status = 401) {
