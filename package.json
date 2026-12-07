@@ -95,5 +95,8 @@
     "tw-animate-css": "^1.3.5",
     "typescript": "^5"
   },
-  "description": "Gamified adaptive diagnostic platform for the Shining Steps ESL system (L0-L8)"
+  "description": "Gamified adaptive diagnostic platform for the Shining Steps ESL system (L0-L8)",
+  "overrides": {
+    "fontkit": "2.0.4"
+  }
 }

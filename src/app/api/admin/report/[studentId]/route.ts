@@ -1,11 +1,28 @@
 import { NextRequest } from "next/server";
-import PDFDocument from "pdfkit";
+import { createRequire } from "module";
 import fs from "fs";
 import path from "path";
 import { db } from "@/lib/db";
 import { requireRole } from "@/lib/session";
 import { handleError } from "@/lib/api";
 import { LEVEL_META } from "@/lib/questions/types";
+
+// pdfkit must be loaded through createRequire so the bundler cannot swap in
+// the browser build (whose bundled fontkit mis-decodes our fonts). The same
+// applies to the standard-font data modules. The pdfkit package is kept in
+// the serverless trace via serverExternalPackages.
+const req = createRequire(import.meta.url);
+const pdfkitModule = req("pdfkit") as {
+  PDFDocument: typeof import("pdfkit");
+  registerStdFonts: (...fonts: object[]) => void;
+};
+const PDFDocument = pdfkitModule.PDFDocument;
+pdfkitModule.registerStdFonts(
+  req("pdfkit/standard-fonts/Helvetica"),
+  req("pdfkit/standard-fonts/HelveticaBold"),
+  req("pdfkit/standard-fonts/HelveticaOblique"),
+  req("pdfkit/standard-fonts/HelveticaBoldOblique")
+);
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,9 +62,25 @@ const BAND_COLOR: Record<string, string> = {
   REVISE: CORAL,
   REPEAT: "#C2410C",
 };
+// pdfkit cannot parse 8-digit alpha hex, so tinted fills use explicit colors
+const BAND_SOFT: Record<string, string> = {
+  EXCELLENT: "#E4F2EE",
+  VERY_GOOD: "#E8F1FB",
+  GOOD: "#FFF3D6",
+  REVISE: "#FFEAE2",
+  REPEAT: "#FBE9DC",
+};
+const SKILL_SOFT: Record<string, string> = {
+  reading: "#E4F2EE",
+  listening: "#FFF3D6",
+  writing: "#FFEAE2",
+  speaking: "#F6F2FA",
+};
 
 function fontPath(name: string) {
-  return path.join(process.cwd(), "public", "fonts", name);
+  // public/fonts holds WOFF2 variable fonts (despite the .ttf extension);
+  // report/ holds the static TTF instances pdfkit embeds correctly.
+  return path.join(process.cwd(), "public", "fonts", "report", name);
 }
 
 function fmtDate(d: Date | string | null | undefined) {
@@ -86,11 +119,13 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ stu
     const teacherName = enrollment?.class?.teacher?.name || null;
 
     const doc = new PDFDocument({ size: "A4", margin: 0, info: { Title: `Shining Steps Parent Report - ${student.name}`, Author: "Shining Steps" } });
-    doc.registerFont("N400", fontPath("Nunito-400.ttf"));
-    doc.registerFont("N600", fontPath("Nunito-600.ttf"));
-    doc.registerFont("N700", fontPath("Nunito-700.ttf"));
-    doc.registerFont("N800", fontPath("Nunito-800.ttf"));
-    doc.registerFont("B800", fontPath("Baloo2-800.ttf"));
+    // Pass font BYTES, never paths: the bundled browser build of fontkit cannot read files from disk.
+    const fontBytes = (name: string) => fs.readFileSync(fontPath(name));
+    doc.registerFont("N400", fontBytes("Nunito-400.ttf"));
+    doc.registerFont("N600", fontBytes("Nunito-600.ttf"));
+    doc.registerFont("N700", fontBytes("Nunito-700.ttf"));
+    doc.registerFont("N800", fontBytes("Nunito-800.ttf"));
+    doc.registerFont("B800", fontBytes("Baloo2-800.ttf"));
 
     const chunks: Buffer[] = [];
     doc.on("data", (c: Buffer) => chunks.push(c));
@@ -114,22 +149,22 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ stu
     doc.font("N600").fontSize(8).fillColor("#CFE8E3").text("Panglao, Bohol, Philippines", PAGE_W - 170, 60, { width: 140, align: "right" });
 
     // ---------- student strip ----------
-    let y = 130;
+    let y = 124;
     doc.font("B800").fontSize(21).fillColor(INK).text(student.name, 40, y);
-    y = doc.y + 4;
+    y = doc.y + 3;
     const strip = [
       { label: "Class", value: className },
       { label: "Teacher", value: teacherName || "-" },
-      ...(attempt?.finishedAt ? [{ label: "Assessment completed", value: fmtDate(attempt.finishedAt) }] : []),
+      ...(attempt?.finishedAt ? [{ label: "Assessed", value: fmtDate(attempt.finishedAt) }] : []),
     ];
-    doc.font("N600").fontSize(9.5).fillColor(SOFT);
+    doc.font("N600").fontSize(8.5).fillColor(SOFT);
     const parts = strip.map((s) => `${s.label}: ${s.value}`).join("     |     ");
     doc.text(parts, 40, y, { width: PAGE_W - 80 });
-    y = doc.y + 12;
+    y = doc.y + 8;
 
     // thin divider
     doc.moveTo(40, y).lineTo(PAGE_W - 40, y).lineWidth(1).strokeColor(LINE).stroke();
-    y += 16;
+    y += 14;
 
     if (!attempt || !result) {
       // graceful no-assessment page
@@ -148,9 +183,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ stu
       const bookTitle = LEVEL_META[Math.min(8, Math.max(0, rounded))]?.bookTitle || "";
 
       // ---------- ladder (left) ----------
-      doc.font("N800").fontSize(9).fillColor(SOFT).text(`THE FLUENCY LADDER - WHERE ${firstName.toUpperCase()} STANDS`, 40, y);
-      const ladderBase = y + 20;
-      const rungH = 15.5;
+      const ladderTitleY = y + 2;
+      doc.font("N800").fontSize(9).fillColor(SOFT).text(`THE FLUENCY LADDER - WHERE ${firstName.toUpperCase()} STANDS`, 40, ladderTitleY);
+      const ladderBase = ladderTitleY + 12 + 10 * 13; // bottom rung sits low enough that the top rung clears the title
+      const rungH = 13;
       const rungW = 168;
       const advance = 11.5;
       for (let i = 0; i <= 10; i++) {
@@ -169,26 +205,26 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ stu
       const meta = LEVEL_META[Math.min(8, Math.max(0, rounded))];
       doc.font("N700").fontSize(9).fillColor(SOFT).text(
         `${meta ? `${meta.name} (${meta.bookTitle}) - CEFR ${meta.cefr}` : ""}`,
-        40, ladderBase + 18, { width: 300 }
+        40, ladderBase + 14, { width: 300 }
       );
 
       // ---------- level card (right) ----------
       const rx0 = 356;
-      doc.roundedRect(rx0, y - 2, PAGE_W - 40 - rx0, 118, 14).fillAndStroke("#FFFFFF", LINE);
-      doc.font("B800").fontSize(30).fillColor(TEAL).text(`L${overall}`, rx0 + 18, y + 8);
-      doc.font("N700").fontSize(8.5).fillColor(SOFT).text(`fluency ${fluency}%`, rx0 + 18, y + 52, { width: 120 });
-      doc.roundedRect(rx0 + 18, y + 66, 150, 8, 4).fill("#EFE3D3");
-      doc.roundedRect(rx0 + 18, y + 66, Math.max(6, (150 * Math.min(100, fluency)) / 100), 8, 4).fill(TEAL);
+      doc.roundedRect(rx0, ladderTitleY - 8, PAGE_W - 40 - rx0, 118, 14).fillAndStroke("#FFFFFF", LINE);
+      doc.font("B800").fontSize(30).fillColor(TEAL).text(`L${overall}`, rx0 + 18, ladderTitleY);
+      doc.font("N700").fontSize(8.5).fillColor(SOFT).text(`fluency ${fluency}%`, rx0 + 18, ladderTitleY + 44, { width: 120 });
+      doc.roundedRect(rx0 + 18, ladderTitleY + 58, 150, 8, 4).fill("#EFE3D3");
+      doc.roundedRect(rx0 + 18, ladderTitleY + 58, Math.max(6, (150 * Math.min(100, fluency)) / 100), 8, 4).fill(TEAL);
       doc.font("N700").fontSize(8.5).fillColor(SOFT).text(
         `${attempt.correctCount}/${attempt.totalCount} correct - ${attempt.xpEarned} XP - ${badgeCount} badge${badgeCount === 1 ? "" : "s"}`,
-        rx0 + 18, y + 82, { width: 170 }
+        rx0 + 18, ladderTitleY + 74, { width: 170 }
       );
 
-      y = ladderBase + rungH * 10 + 44;
+      y = ladderBase + 34;
 
       // ---------- band box ----------
       const bc = BAND_COLOR[band.code] || TEAL;
-      doc.roundedRect(40, y, PAGE_W - 80, 64, 12).fillAndStroke(`${bc}12`, bc);
+      doc.roundedRect(40, y, PAGE_W - 80, 64, 12).fillAndStroke(BAND_SOFT[band.code] || "#E4F2EE", bc);
       doc.font("N800").fontSize(9).fillColor(bc).text(`RESULT BAND: ${(band.label || band.code).toUpperCase()}`, 56, y + 10);
       doc.font("N600").fontSize(9.5).fillColor(INK).text(band.message || "", 56, y + 26, { width: PAGE_W - 112, height: 32 });
       y += 76;
@@ -231,40 +267,39 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ stu
 
       // ---------- skill pillars ----------
       doc.font("N800").fontSize(9).fillColor(SOFT).text("THE FOUR SKILL PILLARS", 40, y);
-      y += 16;
+      y += 15;
       const skills: { skill: string; accuracy: number; continuous: number; source: string; assessedBy?: string; strongTopic?: string; weakTopic?: string }[] = result.skills || [];
       for (const sk of skills) {
         const color = SKILL_COLOR[sk.skill] || TEAL;
-        doc.roundedRect(40, y, 108, 22, 8).fill(`${color}12`);
-        doc.font("N800").fontSize(9.5).fillColor(color).text(SKILL_LABEL[sk.skill] || sk.skill, 48, y + 5.5);
+        doc.roundedRect(40, y, 108, 21, 8).fill(SKILL_SOFT[sk.skill] || "#E4F2EE");
+        doc.font("N800").fontSize(9.5).fillColor(color).text(SKILL_LABEL[sk.skill] || sk.skill, 48, y + 5);
         const isSpeakingLive = sk.skill === "speaking" && sk.source === "teacher";
         const pct = Math.round((sk.accuracy || 0) * 100);
-        doc.roundedRect(158, y + 7, 240, 9, 4.5).fill("#EFE3D3");
-        doc.roundedRect(158, y + 7, Math.max(6, (240 * Math.min(100, pct)) / 100), 9, 4.5).fill(color);
+        doc.roundedRect(158, y + 6, 240, 9, 4.5).fill("#EFE3D3");
+        doc.roundedRect(158, y + 6, Math.max(6, (240 * Math.min(100, pct)) / 100), 9, 4.5).fill(color);
         doc.font("N800").fontSize(9.5).fillColor(INK).text(
           isSpeakingLive ? `L${sk.continuous} (live interview)` : `${pct}% - L${sk.continuous}`,
-          406, y + 5.5, { width: 150, align: "right" }
+          406, y + 5, { width: 150, align: "right" }
         );
-        y += 28;
+        y += 26;
       }
-      y += 4;
+      y += 2;
 
       // strengths / focus
       const strong = skills.map((s) => s.strongTopic).find(Boolean);
       const weak = skills.map((s) => s.weakTopic).find(Boolean);
       if (strong || weak) {
-        doc.font("N700").fontSize(9).fillColor(SOFT);
+        doc.font("N700").fontSize(8.5).fillColor(SOFT);
         if (strong) doc.text(`Strength seen in the placement: ${strong}`, 40, y, { width: PAGE_W - 80 });
-        if (weak) doc.text(`Focus for the next weeks: ${weak}`, 40, doc.y + 2, { width: PAGE_W - 80 });
-        y = doc.y + 12;
+        if (weak) doc.text(`Focus for the next weeks: ${weak}`, 40, doc.y + 1, { width: PAGE_W - 80 });
+        y = doc.y + 6;
       }
 
       // ---------- speaking interview ----------
       if (speaking) {
         const boxTop = y;
-        const bh = 96;
-        doc.roundedRect(40, boxTop, PAGE_W - 80, bh, 12).fillAndStroke("#F6F2FA", "#6B4FA0");
-        doc.font("N800").fontSize(9).fillColor("#6B4FA0").text(`LIVE SPEAKING INTERVIEW - WITH ${speaking.teacher.name.toUpperCase()}`, 56, boxTop + 10);
+        doc.roundedRect(40, boxTop, PAGE_W - 80, 66, 12).fillAndStroke("#F6F2FA", "#6B4FA0");
+        doc.font("N800").fontSize(8.5).fillColor("#6B4FA0").text(`LIVE SPEAKING INTERVIEW - WITH ${speaking.teacher.name.toUpperCase()}`, 56, boxTop + 8);
         const crits: [string, number][] = [
           ["Fluency", speaking.fluency],
           ["Pronunciation", speaking.pronunciation],
@@ -273,37 +308,35 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ stu
           ["Comprehension", speaking.comprehension],
           ["Conversation", speaking.conversation],
         ];
-        const cw = (PAGE_W - 112) / 3 - 12;
+        const cw = (PAGE_W - 130) / 6 - 8;
         crits.forEach(([label, val], i) => {
-          const cx = 56 + (i % 3) * (cw + 12);
-          const cy = boxTop + 28 + Math.floor(i / 3) * 24;
-          doc.font("N700").fontSize(8).fillColor(INK).text(label, cx, cy, { width: cw });
-          doc.roundedRect(cx, cy + 11, cw - 34, 6, 3).fill("#EFE3D3");
-          doc.roundedRect(cx, cy + 11, Math.max(4, ((cw - 34) * val) / 4), 6, 3).fill("#6B4FA0");
-          doc.font("N800").fontSize(8).fillColor("#6B4FA0").text(`${val}/4`, cx + cw - 30, cy + 6);
+          const cx = 56 + i * (cw + 8);
+          doc.font("N700").fontSize(7).fillColor(INK).text(label, cx, boxTop + 24, { width: cw });
+          doc.font("N800").fontSize(9).fillColor("#6B4FA0").text(`${val}/4`, cx, boxTop + 34, { width: cw });
         });
-        doc.font("N800").fontSize(9.5).fillColor(INK).text(`Speaking level L${speaking.level}`, 56, boxTop + 74, { width: 160 });
+        doc.font("N800").fontSize(10).fillColor(INK).text(`Speaking level L${speaking.level}`, 56, boxTop + 48, { width: 150 });
         if (speaking.notes) {
-          const note = speaking.notes.length > 150 ? `${speaking.notes.slice(0, 147)}...` : speaking.notes;
-          doc.font("N600").fontSize(7.5).fillColor(SOFT).text(note, 220, boxTop + 74, { width: PAGE_W - 260, height: 20 });
+          const note = speaking.notes.length > 110 ? `${speaking.notes.slice(0, 107)}...` : speaking.notes;
+          doc.font("N600").fontSize(7).fillColor(SOFT).text(note, 210, boxTop + 48, { width: PAGE_W - 250, height: 16 });
         }
-        y = boxTop + bh + 12;
+        y = boxTop + 78;
       }
     }
 
     // ---------- footer ----------
-    doc.moveTo(40, 762).lineTo(PAGE_W - 40, 762).lineWidth(1).strokeColor(LINE).stroke();
+    const footerY = Math.max(758, y + 10);
+    doc.moveTo(40, footerY).lineTo(PAGE_W - 40, footerY).lineWidth(1).strokeColor(LINE).stroke();
     doc.font("N600").fontSize(7.3).fillColor(SOFT).text(
       "Prepared for the family by the Shining Steps Digital Diagnostic Assessment Platform. Reading this report together with your child's teacher is the best next step.",
-      40, 770, { width: PAGE_W - 80, align: "center" }
+      40, footerY + 6, { width: PAGE_W - 80, align: "center" }
     );
     doc.font("N700").fontSize(7.3).fillColor(SOFT).text(
       "A promise on confidentiality: what students write about their classes is confidential and is read only by the center admin, Mr. Ahmed Mahmoud Saeed Ahmed Ali. Teachers never see it.",
-      40, doc.y + 3, { width: PAGE_W - 80, align: "center" }
+      40, doc.y + 2, { width: PAGE_W - 80, align: "center" }
     );
     doc.font("N800").fontSize(7.3).fillColor(TEAL).text(
       "Shining Steps - Academic Partner: Mr. Ahmed Mahmoud Saeed Ahmed Ali - ESL Center at PCLICK, Inc., Panglao, Bohol - ahmed@phronesis-studio.com",
-      40, doc.y + 3, { width: PAGE_W - 80, align: "center" }
+      40, doc.y + 2, { width: PAGE_W - 80, align: "center" }
     );
 
     doc.end();
