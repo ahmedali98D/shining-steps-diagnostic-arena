@@ -1,15 +1,6 @@
-import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { requireRole } from "@/lib/session";
-import { ok, fail, handleError } from "@/lib/api";
-
-const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-
-function makeCode(): string {
-  let out = "";
-  for (let i = 0; i < 6; i++) out += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
-  return out;
-}
+import { ok, handleError } from "@/lib/api";
 
 export async function GET() {
   try {
@@ -68,27 +59,6 @@ export async function GET() {
         }),
       }))
     );
-  } catch (err) {
-    return handleError(err);
-  }
-}
-
-export async function POST(req: NextRequest) {
-  try {
-    const user = await requireRole("TEACHER", "ADMIN");
-    const body = await req.json().catch(() => ({}));
-    const name = String(body.name || "").trim();
-    if (name.length < 2) return fail("Give the class a name");
-
-    let code = makeCode();
-    for (let i = 0; i < 5; i++) {
-      const exists = await db.class.findUnique({ where: { code } });
-      if (!exists) break;
-      code = makeCode();
-    }
-
-    const cls = await db.class.create({ data: { name, code, teacherId: user.id } });
-    return ok({ id: cls.id, name: cls.name, code: cls.code });
   } catch (err) {
     return handleError(err);
   }

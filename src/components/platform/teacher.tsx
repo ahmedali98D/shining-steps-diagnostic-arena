@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CheckCheck, ClipboardList, LogOut, Mic, Plus, Users } from "lucide-react";
+import { CheckCheck, ClipboardList, LogOut, Mic, Users } from "lucide-react";
 import { BigButton, Bar, Card, C, Chip, Mascot, SectionTitle, SkillChip, Spinner, api } from "./kit";
 import { SKILL_META, Skill } from "@/lib/questions/types";
 import { CRITERIA, CRITERIA_ANCHORS, cefrOfLevel, kitFor } from "@/lib/interviewKits";
@@ -49,9 +49,6 @@ export default function TeacherHome({ name, onSignOut, onOpenAttempt }: { name: 
   const [classes, setClasses] = useState<ClassData[] | null>(null);
   const [pending, setPending] = useState<PendingReview[] | null>(null);
   const [speakingStudents, setSpeakingStudents] = useState<SpeakingStudent[] | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [error, setError] = useState("");
 
   const load = useCallback(() => {
     api<ClassData[]>("/api/teacher/classes", undefined, "GET").then((r) => setClasses(r.ok && r.data ? r.data : []));
@@ -60,16 +57,6 @@ export default function TeacherHome({ name, onSignOut, onOpenAttempt }: { name: 
   }, []);
 
   useEffect(load, [load]);
-
-  const createClass = async () => {
-    setError("");
-    const res = await api<{ code: string }>("/api/teacher/classes", { name: newName });
-    if (res.ok) {
-      setNewName("");
-      setCreating(false);
-      load();
-    } else setError(res.error || "Could not create the class");
-  };
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
@@ -123,35 +110,16 @@ export default function TeacherHome({ name, onSignOut, onOpenAttempt }: { name: 
 
       {/* classes */}
       <Card className="mt-5 p-6">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Users color={C.teal} />
-            <SectionTitle kicker="My groups" title="Classes" />
-          </div>
-          <button onClick={() => setCreating(!creating)} className="rounded-xl px-4 py-2 text-sm font-extrabold text-white" style={{ background: C.teal }}>
-            <Plus size={15} className="mr-1 inline" /> New class
-          </button>
+        <div className="flex items-center gap-2">
+          <Users color={C.teal} />
+          <SectionTitle kicker="My groups" title="Classes" />
         </div>
-
-        {creating && (
-          <div className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl p-3" style={{ background: "#FDF6EA" }}>
-            <input
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="Class name, e.g. Evening B1 Group"
-              className="rounded-xl border-2 px-4 py-2 font-bold outline-none"
-              style={{ borderColor: C.line, color: C.ink }}
-            />
-            <BigButton onClick={createClass} color={C.teal}>Create</BigButton>
-            {error && <span className="text-sm font-bold" style={{ color: C.coral }}>{error}</span>}
-          </div>
-        )}
 
         {!classes ? (
           <div className="flex justify-center py-6"><Spinner /></div>
         ) : classes.length === 0 ? (
           <p className="py-4 text-center font-bold" style={{ color: C.soft }}>
-            No classes yet - create one and share the join code with your students.
+            No classes yet - the center admin sets up your class and shares the join code.
           </p>
         ) : (
           <div className="grid gap-4">

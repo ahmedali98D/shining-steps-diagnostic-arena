@@ -1,9 +1,28 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Download, LogOut, School } from "lucide-react";
-import { Bar, Card, C, Chip, Mascot, SectionTitle, Spinner, api } from "./kit";
+import { Download, LogOut, School, ShieldCheck } from "lucide-react";
+import { Bar, BigButton, Card, C, Chip, Mascot, SectionTitle, Spinner, api } from "./kit";
 import { SKILL_META, Skill } from "@/lib/questions/types";
+
+interface AdminClass {
+  id: string;
+  name: string;
+  code: string;
+  teacher: string;
+  teacherEmail: string;
+  students: number;
+}
+
+interface AdminUser {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  xp: number;
+  streak: number;
+  classes: string[];
+}
 
 interface AdminStats {
   students: number;
@@ -26,14 +45,77 @@ const BAND_COLORS: Record<string, string> = {
   REPEAT: "#C2410C",
 };
 
+const INP = "w-full rounded-xl border-2 px-3 py-2 text-sm font-bold outline-none";
+
 export default function AdminHome({ name, onSignOut }: { name: string; onSignOut: () => void }) {
   const [stats, setStats] = useState<AdminStats | null>(null);
+  const [users, setUsers] = useState<AdminUser[] | null>(null);
+  const [classList, setClassList] = useState<AdminClass[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [msgOk, setMsgOk] = useState(false);
+  const [suName, setSuName] = useState("");
+  const [suEmail, setSuEmail] = useState("");
+  const [suPass, setSuPass] = useState("");
+  const [suClass, setSuClass] = useState("");
+  const [tName, setTName] = useState("");
+  const [tEmail, setTEmail] = useState("");
+  const [tPass, setTPass] = useState("");
+  const [cName, setCName] = useState("");
+  const [cCode, setCCode] = useState("");
+  const [cTeacher, setCTeacher] = useState("");
 
   const load = useCallback(() => {
     api<AdminStats>("/api/admin/stats", undefined, "GET").then((r) => setStats(r.ok && r.data ? r.data : null));
   }, []);
 
+  const loadMgmt = useCallback(() => {
+    api<AdminUser[]>("/api/admin/users", undefined, "GET").then((r) => setUsers(r.ok && r.data ? r.data : null));
+    api<AdminClass[]>("/api/admin/classes", undefined, "GET").then((r) => setClassList(r.ok && r.data ? r.data : null));
+  }, []);
+
   useEffect(load, [load]);
+  useEffect(loadMgmt, [loadMgmt]);
+
+  const makeUser = async (role: "STUDENT" | "TEACHER") => {
+    setBusy(true);
+    setMsg("");
+    const res = await api<{ name: string }>(
+      "/api/admin/users",
+      role === "STUDENT"
+        ? { name: suName, email: suEmail, password: suPass, role, classCode: suClass }
+        : { name: tName, email: tEmail, password: tPass, role }
+    );
+    setBusy(false);
+    if (res.ok && res.data) {
+      setMsg(`${res.data.name} created as ${role.toLowerCase()}. Credentials are ready to share.`);
+      setMsgOk(true);
+      setSuName(""); setSuEmail(""); setSuPass(""); setSuClass("");
+      setTName(""); setTEmail(""); setTPass("");
+      loadMgmt();
+      load();
+    } else {
+      setMsg(res.error || "Could not create the account");
+      setMsgOk(false);
+    }
+  };
+
+  const makeClass = async () => {
+    setBusy(true);
+    setMsg("");
+    const res = await api<{ code: string }>("/api/admin/classes", { name: cName, code: cCode, teacherId: cTeacher });
+    setBusy(false);
+    if (res.ok && res.data) {
+      setMsg(`Class created with join code ${res.data.code}.`);
+      setMsgOk(true);
+      setCName(""); setCCode(""); setCTeacher("");
+      loadMgmt();
+      load();
+    } else {
+      setMsg(res.error || "Could not create the class");
+      setMsgOk(false);
+    }
+  };
 
   const exportCsv = () => {
     if (!stats) return;
@@ -69,6 +151,96 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
           </button>
         </div>
       </div>
+
+      {/* Sole Admin: full control of accounts, classes and join codes */}
+      <Card className="p-6">
+        <div className="flex items-center gap-2">
+          <ShieldCheck color={C.coral} />
+          <SectionTitle kicker="Sole Admin control" title="Accounts and classes" />
+        </div>
+        <p className="mb-4 text-sm font-bold" style={{ color: C.soft }}>
+          You create every account, class and join code yourself. Public self-registration is disabled platform-wide.
+        </p>
+
+        <div className="grid gap-4 md:grid-cols-3">
+          <div className="rounded-2xl p-4" style={{ background: "#FDF6EA", border: `1px solid ${C.line}` }}>
+            <div className="mb-2 text-sm font-extrabold" style={{ color: C.ink }}>New student account</div>
+            <div className="grid gap-2">
+              <input value={suName} onChange={(e) => setSuName(e.target.value)} placeholder="Full name" className={INP} style={{ borderColor: C.line, color: C.ink }} />
+              <input value={suEmail} onChange={(e) => setSuEmail(e.target.value)} placeholder="Email" className={INP} style={{ borderColor: C.line, color: C.ink }} />
+              <input value={suPass} onChange={(e) => setSuPass(e.target.value)} placeholder="Password (6+ characters)" className={INP} style={{ borderColor: C.line, color: C.ink }} />
+              <select value={suClass} onChange={(e) => setSuClass(e.target.value)} className={INP} style={{ borderColor: C.line, color: C.ink }}>
+                <option value="">No class yet</option>
+                {(classList ?? []).map((cl) => (
+                  <option key={cl.code} value={cl.code}>{cl.name} ({cl.code})</option>
+                ))}
+              </select>
+              <BigButton onClick={() => makeUser("STUDENT")} disabled={busy} color={C.teal}>Create student</BigButton>
+            </div>
+          </div>
+
+          <div className="rounded-2xl p-4" style={{ background: "#F6F2FA", border: `1px solid ${C.line}` }}>
+            <div className="mb-2 text-sm font-extrabold" style={{ color: C.ink }}>New teacher account</div>
+            <div className="grid gap-2">
+              <input value={tName} onChange={(e) => setTName(e.target.value)} placeholder="Full name" className={INP} style={{ borderColor: C.line, color: C.ink }} />
+              <input value={tEmail} onChange={(e) => setTEmail(e.target.value)} placeholder="Email" className={INP} style={{ borderColor: C.line, color: C.ink }} />
+              <input value={tPass} onChange={(e) => setTPass(e.target.value)} placeholder="Password (6+ characters)" className={INP} style={{ borderColor: C.line, color: C.ink }} />
+              <BigButton onClick={() => makeUser("TEACHER")} disabled={busy} color={C.violet}>Create teacher</BigButton>
+            </div>
+          </div>
+
+          <div className="rounded-2xl p-4" style={{ background: "#FDF6EA", border: `1px solid ${C.line}` }}>
+            <div className="mb-2 text-sm font-extrabold" style={{ color: C.ink }}>New class</div>
+            <div className="grid gap-2">
+              <input value={cName} onChange={(e) => setCName(e.target.value)} placeholder="Class name" className={INP} style={{ borderColor: C.line, color: C.ink }} />
+              <input value={cCode} onChange={(e) => setCCode(e.target.value.toUpperCase())} placeholder="Join code, e.g. ELLAH1" className={INP} style={{ borderColor: C.line, color: C.ink }} />
+              <select value={cTeacher} onChange={(e) => setCTeacher(e.target.value)} className={INP} style={{ borderColor: C.line, color: C.ink }}>
+                <option value="">Choose the teacher</option>
+                {(users ?? []).filter((u) => u.role === "TEACHER").map((u) => (
+                  <option key={u.id} value={u.id}>{u.name}</option>
+                ))}
+              </select>
+              <BigButton onClick={makeClass} disabled={busy} color={C.amber}>Create class</BigButton>
+            </div>
+          </div>
+        </div>
+
+        {msg && (
+          <p className="mt-4 rounded-xl px-3 py-2 text-sm font-bold" style={{ background: msgOk ? "#E4F2EE" : "#FFEAE2", color: msgOk ? C.teal : C.coral }}>
+            {msg}
+          </p>
+        )}
+
+        <div className="mt-5 grid gap-4 md:grid-cols-2">
+          <div>
+            <div className="mb-2 text-xs font-extrabold uppercase tracking-widest" style={{ color: C.soft }}>All accounts ({(users ?? []).length})</div>
+            <div className="grid gap-2">
+              {(users ?? []).map((u) => (
+                <div key={u.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
+                  <span className="text-sm font-extrabold" style={{ color: C.ink }}>{u.name}</span>
+                  <span className="text-xs font-bold" style={{ color: C.soft }}>{u.email}</span>
+                  <Chip color={u.role === "ADMIN" ? C.coral : u.role === "TEACHER" ? C.violet : C.teal}>{u.role.toLowerCase()}</Chip>
+                  {u.classes.map((code) => <Chip key={code} color={C.amber}>{code}</Chip>)}
+                </div>
+              ))}
+              {users && users.length === 0 && <p className="font-bold" style={{ color: C.soft }}>No accounts yet.</p>}
+            </div>
+          </div>
+          <div>
+            <div className="mb-2 text-xs font-extrabold uppercase tracking-widest" style={{ color: C.soft }}>All classes ({(classList ?? []).length})</div>
+            <div className="grid gap-2">
+              {(classList ?? []).map((cl) => (
+                <div key={cl.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
+                  <span className="text-sm font-extrabold" style={{ color: C.ink }}>{cl.name}</span>
+                  <Chip color={C.violet}>Code: {cl.code}</Chip>
+                  <span className="text-xs font-bold" style={{ color: C.soft }}>{cl.teacher} - {cl.students} student{cl.students === 1 ? "" : "s"}</span>
+                </div>
+              ))}
+              {classList && classList.length === 0 && <p className="font-bold" style={{ color: C.soft }}>No classes yet.</p>}
+            </div>
+          </div>
+        </div>
+      </Card>
 
       {!stats ? (
         <div className="flex min-h-[40vh] items-center justify-center"><Spinner /></div>
