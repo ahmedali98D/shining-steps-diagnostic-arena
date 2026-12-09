@@ -46,8 +46,12 @@ interface Inbox {
 }
 
 function centerWeekday(dateStr: string): number {
-  // weekday of the chosen calendar date in center time (GMT+8)
-  return new Date(`${dateStr}T00:00:00+08:00`).getUTCDay();
+  // weekday of the chosen calendar date in center time (GMT+8).
+  // Noon is deliberate: midnight GMT+8 is 16:00 UTC of the previous day,
+  // which silently turned every picked date into the day before it
+  // (Mondays looked like Sundays, so teachers showed as unavailable).
+  // Noon GMT+8 is 04:00 UTC of the SAME day, so the weekday is exact.
+  return new Date(`${dateStr}T12:00:00+08:00`).getUTCDay();
 }
 
 function centerSlotIso(dateStr: string, minutes: number): string {
@@ -589,7 +593,9 @@ function SlotChooser({ inbox, picks, setPicks }: { inbox: Inbox; picks: string[]
   const [date, setDate] = useState("");
   const [slot, setSlot] = useState<number | null>(null);
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  // today's calendar date in center time (GMT+8), not UTC — a UTC string
+  // lags the center by up to a day and lets students pick yesterday.
+  const todayStr = new Date(Date.now() + CENTER_OFFSET_MIN * 60 * 1000).toISOString().slice(0, 10);
   const weekday = date ? centerWeekday(date) : null;
   const window = weekday !== null ? inbox.availability.find((a) => a.weekday === weekday) || null : null;
 
