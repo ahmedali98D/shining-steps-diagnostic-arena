@@ -268,3 +268,14 @@ model BookingSlot {
   @@index([studentId, status, preferredAt])
   @@index([teacherId, status, preferredAt])
 }
+
+// Telegram booking alert routing. Exactly one row with the fixed id
+// "booking": the Admin stores the alert bot token and chat id once through
+// /api/admin/notify-config, and the booking endpoints read it the moment a
+// student books a class so the teacher gets an instant Telegram message.
+model NotifyConfig {
+  id        String   @id
+  botToken  String
+  chatId    String
+  updatedAt DateTime @updatedAt
+}

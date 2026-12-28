@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { requireRole } from "@/lib/session";
 import { ok, fail, handleError } from "@/lib/api";
+import { notifyTeacherOfBookings } from "@/lib/notify";
 
 // Student inbox: pending requests from the center pop up on the student's
 // dashboard. The client polls this endpoint, so a request the admin sends
@@ -122,7 +123,10 @@ export async function POST(req: NextRequest) {
         where: { id: sr.id },
         data: { status: "DONE", preferredAt: slots.list[0] || null, note: note.slice(0, 500) },
       });
-      return ok({ submitted: true, booked });
+      if (booked.slots.length > 0) {
+        await notifyTeacherOfBookings(student.name, sr.teacherId, booked.slots);
+      }
+      return ok({ submitted: true, booked: booked.count });
     }
 
     // Standing panel: the student books more classes any time, no invite needed.
@@ -138,7 +142,10 @@ export async function POST(req: NextRequest) {
       if (!slots.ok) return fail(slots.error);
 
       const booked = await saveFreshSlots(student.id, teacherId, slots.list, "STUDENT");
-      return ok({ submitted: true, booked });
+      if (booked.slots.length > 0) {
+        await notifyTeacherOfBookings(student.name, teacherId, booked.slots);
+      }
+      return ok({ submitted: true, booked: booked.count });
     }
 
     return fail("Unknown request type");
@@ -149,7 +156,9 @@ export async function POST(req: NextRequest) {
 
 // Book the validated hours, skipping any hour the student already has
 // pending, so a retried submit never double-books the same class.
-async function saveFreshSlots(studentId: string, teacherId: string, list: Date[], source: string): Promise<number> {
+// Returns both the count for the response and the exact hours that were
+// created, so the Telegram alert only ever mentions genuinely new classes.
+async function saveFreshSlots(studentId: string, teacherId: string, list: Date[], source: string): Promise<{ count: number; slots: Date[] }> {
   const existing = await db.bookingSlot.findMany({
     where: { studentId, status: "PENDING" },
     select: { preferredAt: true },
@@ -161,7 +170,7 @@ async function saveFreshSlots(studentId: string, teacherId: string, list: Date[]
       data: fresh.map((when) => ({ studentId, teacherId, preferredAt: when, source })),
     });
   }
-  return fresh.length;
+  return { count: fresh.length, slots: fresh };
 }
 
 // Validate every chosen slot server-side: future, inside the teacher's weekly
