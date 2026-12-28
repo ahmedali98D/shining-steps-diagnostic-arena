@@ -65,17 +65,22 @@ function centerSlotIso(dateStr: string, minutes: number): string {
 
 function prettySlot(iso: string): string {
   const d = new Date(new Date(iso).getTime() + CENTER_OFFSET_MIN * 60 * 1000);
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")} at ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} center time`;
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")} at ${labelMinute(d.getUTCHours() * 60 + d.getUTCMinutes())} center time`;
 }
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+// 12-hour clock, the way people actually say it: "7 AM", "7:30 AM", "12 PM"
 function labelMinute(m: number): string {
-  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const h24 = Math.floor(m / 60);
+  const mm = m % 60;
+  const ampm = h24 < 12 ? "AM" : "PM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return mm === 0 ? `${h12} ${ampm}` : `${h12}:${String(mm).padStart(2, "0")} ${ampm}`;
 }
 
-// A booked class is one full hour. "Mon 8 Dec, 10:00 to 11:00 center time"
+// A booked class is one full hour. "Mon 29 Dec, 7 PM to 8 PM center time"
 function prettyPick(iso: string): string {
   const d = new Date(new Date(iso).getTime() + CENTER_OFFSET_MIN * 60 * 1000);
   const endMin = d.getUTCHours() * 60 + d.getUTCMinutes() + 60;

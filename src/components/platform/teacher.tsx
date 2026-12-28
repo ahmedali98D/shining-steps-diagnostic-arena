@@ -83,15 +83,40 @@ interface CertResult {
 }
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// 12-hour clock, the way people actually say it: "7 AM", "7:30 PM", "12 PM"
+const shortLabel = (m: number) => {
+  const h24 = Math.floor(m / 60);
+  const mm = m % 60;
+  const ampm = h24 < 12 ? "AM" : "PM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return mm === 0 ? `${h12} ${ampm}` : `${h12}:${String(mm).padStart(2, "0")} ${ampm}`;
+};
+
+// 12-hour labels with minutes for the availability editor, e.g. "7:00 AM", "10:00 PM"
+const timeLabel = (m: number) => {
+  const h24 = Math.floor(m / 60);
+  const ampm = h24 < 12 ? "AM" : "PM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(m % 60).padStart(2, "0")} ${ampm}`;
+};
+
 const TIME_OPTIONS: { min: number; label: string }[] = (() => {
   const out: { min: number; label: string }[] = [];
   for (let m = 6 * 60; m <= 22 * 60; m += 30) {
-    const h = Math.floor(m / 60);
-    const mm = m % 60;
-    out.push({ min: m, label: `${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}` });
+    out.push({ min: m, label: timeLabel(m) });
   }
   return out;
 })();
+
+// A booked class is one full hour, in center time (GMT+8).
+// "Mon 29 Dec, 7 PM to 8 PM center time, one full hour"
+function prettyBooking(iso: string): string {
+  const d = new Date(new Date(iso).getTime() + 8 * 60 * 60 * 1000);
+  const start = d.getUTCHours() * 60 + d.getUTCMinutes();
+  return `${DAYS[d.getUTCDay()].slice(0, 3)} ${d.getUTCDate()} ${MONTHS_SHORT[d.getUTCMonth()]}, ${shortLabel(start)} to ${shortLabel(start + 60)} center time, one full hour`;
+}
 
 export default function TeacherHome({ name, onSignOut, onOpenAttempt }: { name: string; onSignOut: () => void; onOpenAttempt: (id: string) => void }) {
   const [cert, setCert] = useState<CertStatus | null>(null);
@@ -463,7 +488,7 @@ function TeacherDesk({ name, onSignOut, onOpenAttempt }: { name: string; onSignO
             {bookings.map((b) => (
               <div key={b.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
                 <span className="text-sm font-extrabold" style={{ color: C.ink }}>{b.studentName}</span>
-                <Chip color={C.amber}>{new Date(new Date(b.preferredAt).getTime() + 8 * 60 * 60 * 1000).toUTCString().slice(0, 22)} center time, one full hour</Chip>
+                <Chip color={C.amber}>{prettyBooking(b.preferredAt)}</Chip>
                 <Chip color={b.source === "INVITE" ? C.violet : C.teal}>{b.source === "INVITE" ? "from the center's invitation" : "booked on their own"}</Chip>
               </div>
             ))}

@@ -326,8 +326,10 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
   const pendingComm = (comm?.feedback.filter((f) => f.status === "PENDING").length ?? 0) + (comm?.sessions.filter((s) => s.status === "PENDING").length ?? 0) + (comm?.bookings.length ?? 0);
   const openChanges = comm?.changes.filter((c) => c.status === "OPEN").length ?? 0;
 
+  // 12-hour clock, always in center time (Asia/Manila = GMT+8, no DST),
+  // e.g. "Mon, Dec 29, 2025, 7:00 PM"
   const fmtSlot = (iso: string | null) =>
-    iso ? new Date(iso).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+    iso ? new Date(iso).toLocaleString("en-US", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Manila" }) : "";
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
@@ -622,7 +624,7 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
                           <Chip color={C.violet}>teacher {f.response.teacherScore}/5</Chip>
                           <Chip color={C.teal}>curriculum {f.response.curriculumScore}/5</Chip>
                           <Chip color={C.amber}>atmosphere {f.response.atmosphereScore}/5</Chip>
-                          <span className="ml-auto text-xs font-bold" style={{ color: C.soft }}>{new Date(f.response.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>
+                          <span className="ml-auto text-xs font-bold" style={{ color: C.soft }}>{new Date(f.response.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Manila" })}</span>
                         </>
                       ) : (
                         <Chip color="#B25E02">popup sent, answer pending</Chip>
@@ -650,7 +652,7 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
                       <span className="text-sm font-extrabold" style={{ color: C.ink }}>{c.studentName}</span>
                       <Chip color={C.coral}>leaving {c.currentTeacherName}</Chip>
                       <Chip color={c.status === "OPEN" ? "#B25E02" : C.teal}>{c.status.toLowerCase()}</Chip>
-                      <span className="ml-auto text-xs font-bold" style={{ color: C.soft }}>{new Date(c.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>
+                      <span className="ml-auto text-xs font-bold" style={{ color: C.soft }}>{new Date(c.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Manila" })}</span>
                       {c.status === "OPEN" && (
                         <button onClick={() => resolveChange(c.id)} className="rounded-lg px-2.5 py-1 text-xs font-extrabold" style={{ background: "#E4F2EE", color: C.teal }}>
                           Mark resolved
@@ -716,7 +718,7 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
                   <span className="text-sm font-extrabold" style={{ color: C.ink }}>{f.studentName}</span>
                   <Chip color="#E8A200">{f.rating}/5 stars</Chip>
                   <span className="text-xs font-bold" style={{ color: C.soft }}>{f.className || "no class"}{f.teacherName ? ` - about ${f.teacherName}` : ""}</span>
-                  <span className="ml-auto text-xs font-bold" style={{ color: C.soft }}>{new Date(f.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>
+                  <span className="ml-auto text-xs font-bold" style={{ color: C.soft }}>{new Date(f.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Manila" })}</span>
                 </div>
                 <div className="text-sm font-bold" style={{ color: C.ink }}>{f.comment}</div>
               </div>
