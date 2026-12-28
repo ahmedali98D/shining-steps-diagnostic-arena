@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { requireRole } from "@/lib/session";
 import { ok, fail, handleError } from "@/lib/api";
-import { sendTestAlert } from "@/lib/notify";
+import { sendTestAlert, ensureNotifyTable } from "@/lib/notify";
 
 // Telegram booking alert configuration. The Sole Admin stores the alert bot
 // token and the chat id once; from then on the booking endpoints send the
@@ -12,6 +12,7 @@ import { sendTestAlert } from "@/lib/notify";
 export async function GET() {
   try {
     await requireRole("ADMIN");
+    await ensureNotifyTable();
     const cfg = await db.notifyConfig.findUnique({ where: { id: "booking" } });
     if (!cfg) return ok({ configured: false });
     return ok({
@@ -45,6 +46,7 @@ export async function POST(req: NextRequest) {
       return fail("The chat id should be a number, or @channelname for a channel");
     }
 
+    await ensureNotifyTable();
     await db.notifyConfig.upsert({
       where: { id: "booking" },
       create: { id: "booking", botToken, chatId },

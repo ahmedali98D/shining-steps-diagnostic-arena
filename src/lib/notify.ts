@@ -16,6 +16,28 @@ import { db } from "@/lib/db";
 const SITE_URL = "https://shining-steps-fluency-ladder.vercel.app";
 const CENTER_OFFSET_MIN = 8 * 60; // center time = GMT+8 (Philippines)
 
+// One-time self-heal: if the NotifyConfig table is not in the database yet
+// (the build-time schema push can be skipped when the direct database URL is
+// unavailable), create it with exactly the shape of the Prisma model. Single
+// plain statement, safe on the pooled Postgres connection.
+let notifyTableReady = false;
+export async function ensureNotifyTable(): Promise<void> {
+  if (notifyTableReady) return;
+  try {
+    await db.notifyConfig.findUnique({ where: { id: "booking" } });
+    notifyTableReady = true;
+    return;
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code !== "P2021") throw err; // P2021 = table does not exist
+  }
+  await db.$executeRawUnsafe(
+    'CREATE TABLE IF NOT EXISTS "NotifyConfig" ("id" TEXT NOT NULL, "botToken" TEXT NOT NULL, "chatId" TEXT NOT NULL, "updatedAt" TIMESTAMP(3) NOT NULL, CONSTRAINT "NotifyConfig_pkey" PRIMARY KEY ("id"))'
+  );
+  notifyTableReady = true;
+  console.log("[notify] NotifyConfig table created on the fly");
+}
+
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
@@ -63,6 +85,7 @@ async function sendTelegram(botToken: string, chatId: string, text: string): Pro
 export async function notifyTeacherOfBookings(studentName: string, teacherId: string, slots: Date[]): Promise<void> {
   try {
     if (slots.length === 0) return;
+    await ensureNotifyTable();
     const cfg = await db.notifyConfig.findUnique({ where: { id: "booking" } });
     if (!cfg) {
       console.log("[notify] Telegram alert skipped: not configured yet");
@@ -80,6 +103,7 @@ export async function notifyTeacherOfBookings(studentName: string, teacherId: st
 // Admin "send a test alert" action: proves the whole delivery path works
 // without touching any real booking data.
 export async function sendTestAlert(): Promise<{ ok: boolean; error?: string }> {
+  await ensureNotifyTable();
   const cfg = await db.notifyConfig.findUnique({ where: { id: "booking" } });
   if (!cfg) return { ok: false, error: "Telegram is not configured yet" };
   try {
