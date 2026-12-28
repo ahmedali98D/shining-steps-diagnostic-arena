@@ -67,29 +67,33 @@ export async function POST(req: NextRequest) {
     const badgeCodes = (await db.badgeAward.findMany({ where: { userId: user.id } })).map((b) => b.code);
     const newBadges = badges.filter((b) => !badgeCodes.includes(b));
 
-    await db.$transaction([
-      db.attempt.update({
-        where: { id: attempt.id },
-        data: {
-          status: "COMPLETED",
-          state: JSON.stringify({ engine: wrapped.engine, log: wrapped.log }),
-          overallLevel: s.overallLevel,
-          fluencyPct: s.fluencyPct,
-          bandCode: provisional.band.code,
-          startRef: provisional.startRef,
-          resultJson: JSON.stringify(result),
-          xpEarned: s.xpEarned,
-          correctCount: s.correctCount,
-          totalCount: s.totalCount,
-          finishedAt: new Date(),
-        },
-      }),
-      db.user.update({
-        where: { id: user.id },
-        data: { xp: { increment: s.xpEarned }, streak: newStreak, lastActiveDay: today },
-      }),
-      ...newBadges.map((code) => db.badgeAward.create({ data: { userId: user.id, code } })),
-    ]);
+    // Plain sequential statements, no $transaction (pooled Postgres has shown
+    // partial transaction results). Order matters: the attempt result lands
+    // first, then the xp and streak, then the new badges.
+    await db.attempt.update({
+      where: { id: attempt.id },
+      data: {
+        status: "COMPLETED",
+        state: JSON.stringify({ engine: wrapped.engine, log: wrapped.log }),
+        overallLevel: s.overallLevel,
+        fluencyPct: s.fluencyPct,
+        bandCode: provisional.band.code,
+        startRef: provisional.startRef,
+        resultJson: JSON.stringify(result),
+        xpEarned: s.xpEarned,
+        correctCount: s.correctCount,
+        totalCount: s.totalCount,
+        finishedAt: new Date(),
+      },
+    });
+    await db.user.update({
+      where: { id: user.id },
+      data: { xp: { increment: s.xpEarned }, streak: newStreak, lastActiveDay: today },
+    });
+    for (const code of newBadges) {
+      const already = await db.badgeAward.findFirst({ where: { userId: user.id, code } });
+      if (!already) await db.badgeAward.create({ data: { userId: user.id, code } });
+    }
 
     return ok({
       attemptId: attempt.id,

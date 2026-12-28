@@ -52,14 +52,22 @@ export async function PUT(req: NextRequest) {
       seen.add(c.weekday);
     }
 
-    await db.$transaction([
-      db.teacherAvailability.deleteMany({ where: { teacherId: user.id } }),
-      ...clean.map((c) =>
-        db.teacherAvailability.create({
-          data: { teacherId: user.id, weekday: c.weekday, startMin: c.startMin, endMin: c.endMin },
-        })
-      ),
-    ]);
+    // No $transaction here: on pooled Postgres connections the per-row creates
+    // inside a transaction have shown partial, inconsistent results. Two plain
+    // statements are safe: removing only the affected weekdays keeps the rest.
+    await db.teacherAvailability.deleteMany({
+      where: { teacherId: user.id, weekday: { in: clean.map((c) => c.weekday) } },
+    });
+    if (clean.length > 0) {
+      await db.teacherAvailability.createMany({
+        data: clean.map((c) => ({
+          teacherId: user.id,
+          weekday: c.weekday,
+          startMin: c.startMin,
+          endMin: c.endMin,
+        })),
+      });
+    }
     return ok({ saved: clean.length });
   } catch (err) {
     return handleError(err);

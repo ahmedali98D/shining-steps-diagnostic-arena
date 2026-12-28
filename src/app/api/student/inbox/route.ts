@@ -86,19 +86,21 @@ export async function POST(req: NextRequest) {
       const comment = String(body?.comment || "").trim();
       if (comment.length < 3) return fail("Write a short note, a few words are enough");
 
-      await db.$transaction([
-        db.feedbackResponse.create({
-          data: {
-            requestId: fr.id,
-            studentId: student.id,
-            teacherScore,
-            curriculumScore,
-            atmosphereScore,
-            comment: comment.slice(0, 2000),
-          },
-        }),
-        db.feedbackRequest.update({ where: { id: fr.id }, data: { status: "DONE" } }),
-      ]);
+      // Plain sequential statements, no $transaction (see availability route):
+      // create the response first, then flag the request as answered.
+      const already = await db.feedbackResponse.findFirst({ where: { requestId: fr.id } });
+      if (already) return fail("This request was already answered");
+      await db.feedbackResponse.create({
+        data: {
+          requestId: fr.id,
+          studentId: student.id,
+          teacherScore,
+          curriculumScore,
+          atmosphereScore,
+          comment: comment.slice(0, 2000),
+        },
+      });
+      await db.feedbackRequest.update({ where: { id: fr.id }, data: { status: "DONE" } });
       return ok({ submitted: true });
     }
 
@@ -113,21 +115,14 @@ export async function POST(req: NextRequest) {
       if (!slots.ok) return fail(slots.error);
 
       const note = String(body?.note || "").trim();
-      await db.$transaction([
-        db.bookingSlot.createMany({
-          data: slots.list.map((when) => ({
-            studentId: student.id,
-            teacherId: sr.teacherId,
-            preferredAt: when,
-            source: "INVITE",
-          })),
-        }),
-        db.sessionRequest.update({
-          where: { id: sr.id },
-          data: { status: "DONE", preferredAt: slots.list[0] || null, note: note.slice(0, 500) },
-        }),
-      ]);
-      return ok({ submitted: true, booked: slots.list.length });
+      // Plain statements again: book the hours first, then mark the invite
+      // answered. A retried submit can never double-book the same hour.
+      const booked = await saveFreshSlots(student.id, sr.teacherId, slots.list, "INVITE");
+      await db.sessionRequest.update({
+        where: { id: sr.id },
+        data: { status: "DONE", preferredAt: slots.list[0] || null, note: note.slice(0, 500) },
+      });
+      return ok({ submitted: true, booked });
     }
 
     // Standing panel: the student books more classes any time, no invite needed.
@@ -142,21 +137,31 @@ export async function POST(req: NextRequest) {
       const slots = await validSlots(student.id, teacherId, body?.slots);
       if (!slots.ok) return fail(slots.error);
 
-      await db.bookingSlot.createMany({
-        data: slots.list.map((when) => ({
-          studentId: student.id,
-          teacherId,
-          preferredAt: when,
-          source: "STUDENT",
-        })),
-      });
-      return ok({ submitted: true, booked: slots.list.length });
+      const booked = await saveFreshSlots(student.id, teacherId, slots.list, "STUDENT");
+      return ok({ submitted: true, booked });
     }
 
     return fail("Unknown request type");
   } catch (err) {
     return handleError(err);
   }
+}
+
+// Book the validated hours, skipping any hour the student already has
+// pending, so a retried submit never double-books the same class.
+async function saveFreshSlots(studentId: string, teacherId: string, list: Date[], source: string): Promise<number> {
+  const existing = await db.bookingSlot.findMany({
+    where: { studentId, status: "PENDING" },
+    select: { preferredAt: true },
+  });
+  const have = new Set(existing.map((e) => e.preferredAt.getTime()));
+  const fresh = list.filter((d) => !have.has(d.getTime()));
+  if (fresh.length > 0) {
+    await db.bookingSlot.createMany({
+      data: fresh.map((when) => ({ studentId, teacherId, preferredAt: when, source })),
+    });
+  }
+  return fresh.length;
 }
 
 // Validate every chosen slot server-side: future, inside the teacher's weekly
