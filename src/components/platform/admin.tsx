@@ -168,6 +168,7 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
   const [suEmail, setSuEmail] = useState("");
   const [suPass, setSuPass] = useState("");
   const [suClass, setSuClass] = useState("");
+  const [assignSel, setAssignSel] = useState<Record<string, string>>({});
   const [tName, setTName] = useState("");
   const [tEmail, setTEmail] = useState("");
   const [tPass, setTPass] = useState("");
@@ -220,6 +221,25 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
   const flash = (text: string, ok: boolean) => {
     setMsg(text);
     setMsgOk(ok);
+  };
+
+  const assignStudent = async (studentId: string) => {
+    const classCode = assignSel[studentId];
+    if (!classCode) return;
+    setBusy(true);
+    const res = await api<{ placed: boolean; student: string; class: string }>(
+      "/api/admin/classes",
+      { classCode, studentId },
+      "PATCH"
+    );
+    setBusy(false);
+    if (res.ok && res.data) {
+      flash(`${res.data.student} placed in ${res.data.class}. Their teacher's calendar opens for them now.`, true);
+      api<AdminUser[]>("/api/admin/users", undefined, "GET").then((r) => setUsers(r.ok && r.data ? r.data : null));
+      api<TClass[]>("/api/teacher/classes", undefined, "GET").then((r) => setTClasses(r.ok && r.data ? r.data : null));
+    } else {
+      flash(res.error || "Could not place the student", false);
+    }
   };
 
   const makeUser = async (role: "STUDENT" | "TEACHER") => {
@@ -479,10 +499,29 @@ export default function AdminHome({ name, onSignOut }: { name: string; onSignOut
                   <div className="text-sm font-black" style={{ color: C.ink }}>Students without a class</div>
                   <div className="mt-2 grid gap-2">
                     {loose.map((s) => (
-                      <div key={s.id} className="flex items-center gap-2 rounded-lg px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
+                      <div key={s.id} className="flex flex-wrap items-center gap-2 rounded-lg px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
                         <span className="text-sm font-extrabold" style={{ color: C.ink }}>{s.name}</span>
                         <span className="text-xs font-bold" style={{ color: C.soft }}>{s.email}</span>
                         <Chip color={C.coral}>unassigned</Chip>
+                        <select
+                          value={assignSel[s.id] || ""}
+                          onChange={(e) => setAssignSel({ ...assignSel, [s.id]: e.target.value })}
+                          className="rounded-lg border-2 px-2 py-1 text-xs font-extrabold outline-none"
+                          style={{ borderColor: C.line, color: C.ink }}
+                        >
+                          <option value="">pick a class</option>
+                          {(classList ?? []).map((c) => (
+                            <option key={c.code} value={c.code}>{c.code} - {c.name}</option>
+                          ))}
+                        </select>
+                        <button
+                          onClick={() => assignStudent(s.id)}
+                          disabled={!assignSel[s.id] || busy}
+                          className="rounded-lg px-3 py-1 text-xs font-extrabold text-white disabled:opacity-50"
+                          style={{ background: C.teal }}
+                        >
+                          Place in class
+                        </button>
                       </div>
                     ))}
                   </div>

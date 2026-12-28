@@ -195,6 +195,11 @@ export default function Home() {
                 <span className="hidden text-xs font-extrabold sm:block" style={{ color: C.soft }}>
                   {me.user.name} - {me.user.role.toLowerCase()}
                 </span>
+                {me.user.role === "ADMIN" && (
+                  <button onClick={() => go("teacher")} className="rounded-xl px-4 py-2 text-sm font-extrabold text-white" style={{ background: C.violet }}>
+                    Teacher desk
+                  </button>
+                )}
                 <button onClick={roleHome} className="rounded-xl px-4 py-2 text-sm font-extrabold text-white" style={{ background: C.teal }}>
                   My dashboard
                 </button>

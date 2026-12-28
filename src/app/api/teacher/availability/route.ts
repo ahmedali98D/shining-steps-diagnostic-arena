@@ -29,7 +29,9 @@ export async function GET() {
 export async function PUT(req: NextRequest) {
   try {
     const user = await requireCertifiedTeacher();
-    if (user.role !== "TEACHER") return fail("Only teachers edit their own availability", 400);
+    // The center admin may teach private students too, so the admin edits
+    // their own weekly hours here exactly like a teacher does.
+    if (user.role === "STUDENT") return fail("Only teachers edit their own availability", 400);
     const body = await req.json();
     const slots: { weekday: number; startMin: number; endMin: number }[] = Array.isArray(body?.slots) ? body.slots : [];
 

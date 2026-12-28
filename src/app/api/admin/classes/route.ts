@@ -58,3 +58,29 @@ export async function POST(req: NextRequest) {
     return handleError(err);
   }
 }
+
+// Place an existing student into a class. The Sole Admin does this from the
+// accounts container whenever a student shows up as "unassigned".
+export async function PATCH(req: NextRequest) {
+  try {
+    await requireRole("ADMIN");
+    const body = await req.json();
+    const classCode = String(body.classCode || "").trim().toUpperCase();
+    const studentId = String(body.studentId || "").trim();
+    if (!classCode || !studentId) return fail("Missing class code or student");
+
+    const cls = await db.class.findUnique({ where: { code: classCode } });
+    if (!cls) return fail("That class was not found");
+
+    const student = await db.user.findUnique({ where: { id: studentId } });
+    if (!student || student.role !== "STUDENT") return fail("That student was not found");
+
+    const already = await db.enrollment.findFirst({ where: { studentId } });
+    if (already) return fail(`${student.name} is already placed in a class`);
+
+    await db.enrollment.create({ data: { classId: cls.id, studentId } });
+    return ok({ placed: true, student: student.name, class: cls.code });
+  } catch (err) {
+    return handleError(err);
+  }
+}
