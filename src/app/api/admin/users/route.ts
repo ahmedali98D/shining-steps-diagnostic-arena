@@ -79,3 +79,29 @@ export async function POST(req: NextRequest) {
     return handleError(err);
   }
 }
+
+// Rename an existing account (display name only). The Sole Admin uses this
+// to control how a name appears to students, e.g. "Ahmed Ali" on the
+// booking calendar instead of the full legal name.
+export async function PATCH(req: NextRequest) {
+  try {
+    await requireRole("ADMIN");
+    const body = await req.json();
+    const id = String(body?.id || "").trim();
+    const name = String(body?.name || "").trim();
+    if (!id) return fail("Missing user id");
+    if (name.length < 2 || name.length > 80) return fail("Name must be 2-80 characters");
+
+    const user = await db.user.findUnique({ where: { id } });
+    if (!user) return fail("User not found");
+
+    const updated = await db.user.update({
+      where: { id },
+      data: { name },
+      select: { id: true, name: true, email: true, role: true },
+    });
+    return ok(updated);
+  } catch (err) {
+    return handleError(err);
+  }
+}
