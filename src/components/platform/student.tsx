@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CalendarDays, CalendarPlus, Flame, History, Lock, LogOut, Mic, Play, RefreshCcw, Rocket, Star, Trophy, X } from "lucide-react";
+import { CalendarDays, CalendarPlus, Flame, History, Lock, LogOut, Mic, NotebookPen, Play, RefreshCcw, Rocket, Star, Trophy, X } from "lucide-react";
 import { BigButton, Bar, Card, C, Chip, Ladder, Mascot, Ring, SectionTitle, SkillChip, Spinner, api } from "./kit";
 import { SKILLS, SKILL_META, Skill } from "@/lib/questions/types";
 import { BADGES, RANKS, badgeDef, rankFor } from "@/lib/gamification";
@@ -87,6 +87,20 @@ function prettyPick(iso: string): string {
   return `${DAY_NAMES[d.getUTCDay()]} ${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]}, ${labelMinute(d.getUTCHours() * 60 + d.getUTCMinutes())} to ${labelMinute(endMin)} center time`;
 }
 
+interface StudentLogRow {
+  logDate: string;
+  content: string;
+  className: string;
+  classCode: string;
+  teacherName: string;
+}
+
+// logDate is the plain lesson date "YYYY-MM-DD"; show it as a calendar date.
+function fmtLogDate(d: string) {
+  const dt = new Date(`${d}T00:00:00`);
+  return Number.isNaN(dt.getTime()) ? d : dt.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+}
+
 export default function StudentHome({
   me,
   onStart,
@@ -110,11 +124,15 @@ export default function StudentHome({
   const [tcMsg, setTcMsg] = useState("");
   const [tcBusy, setTcBusy] = useState(false);
   const [bMsg, setBMsg] = useState("");
+  const [logs, setLogs] = useState<StudentLogRow[] | null>(null);
 
   const load = useCallback(() => {
     api<AttemptSummary[]>("/api/attempts", undefined, "GET").then((res) => {
       if (res.ok && res.data) setAttempts(res.data);
       else setAttempts([]);
+    });
+    api<StudentLogRow[]>("/api/class-log", undefined, "GET").then((res) => {
+      setLogs(res.ok && res.data ? res.data : []);
     });
   }, []);
 
@@ -450,6 +468,38 @@ export default function StudentHome({
               <BigButton onClick={sendTeacherChange} disabled={tcBusy || tcReason.trim().length < 10} color={C.teal}>Send to the Admin</BigButton>
               {tcMsg && <span className="text-sm font-bold" style={{ color: tcMsg.startsWith("Sent") ? C.teal : C.coral }}>{tcMsg}</span>}
             </div>
+          </Card>
+
+          {/* class log: the measurable story of what was taught */}
+          <Card className="mt-5 p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <NotebookPen size={20} color={C.violet} />
+                <SectionTitle kicker="What we did together" title="Class log" />
+              </div>
+              <a href="/api/class-log/pdf" className="rounded-lg px-3 py-1.5 text-xs font-extrabold text-white" style={{ background: C.violet }}>
+                Download PDF
+              </a>
+            </div>
+            <p className="mb-3 text-sm font-bold" style={{ color: C.soft }}>
+              Every session your teacher records lands here, so you always know what was taught and can look back at any time.
+            </p>
+            {!logs ? (
+              <div className="flex justify-center py-4"><Spinner /></div>
+            ) : logs.length === 0 ? (
+              <p className="py-2 text-center font-bold" style={{ color: C.soft }}>No log entries yet - your teacher's first note will appear here after your next class.</p>
+            ) : (
+              <div className="grid gap-2">
+                {logs.map((l, i) => (
+                  <div key={`${l.logDate}-${i}`} className="rounded-xl bg-white px-3 py-2" style={{ border: `1px solid ${C.line}` }}>
+                    <div className="text-xs font-extrabold" style={{ color: C.violet }}>
+                      {fmtLogDate(l.logDate)} - {l.className} ({l.classCode}) - with {l.teacherName}
+                    </div>
+                    <div className="whitespace-pre-line text-sm font-bold" style={{ color: C.ink }}>{l.content}</div>
+                  </div>
+                ))}
+              </div>
+            )}
           </Card>
         </>
       ) : (

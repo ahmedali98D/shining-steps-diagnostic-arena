@@ -438,12 +438,17 @@ function TeacherDesk({ name, onSignOut, onOpenAttempt }: { name: string; onSignO
 
       {/* class log */}
       <Card className="mt-5 p-6">
-        <div className="flex items-center gap-2">
-          <NotebookPen color={C.teal} />
-          <SectionTitle kicker="What was taught" title="Class log" />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <NotebookPen color={C.teal} />
+            <SectionTitle kicker="What was taught" title="Class log" />
+          </div>
+          <a href="/api/class-log/pdf" className="rounded-lg px-3 py-1.5 text-xs font-extrabold text-white" style={{ background: C.teal }}>
+            Download PDF
+          </a>
         </div>
         <p className="mb-3 text-sm font-bold" style={{ color: C.soft }}>
-          Record what you teach in every session. The Admin reads these logs to follow each class's progress.
+          Record what you teach in every session. The Admin reads these logs, students see them in their own board, and you can download the whole story as a neat PDF.
         </p>
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl p-3" style={{ background: "#FDF6EA" }}>
           <select value={logClass} onChange={(e) => setLogClass(e.target.value)} className="rounded-xl border-2 px-3 py-2 text-sm font-bold outline-none" style={{ borderColor: C.line, color: C.ink }}>
@@ -527,7 +532,12 @@ function TeacherDesk({ name, onSignOut, onOpenAttempt }: { name: string; onSignO
               <div key={cl.id} className="min-w-0 rounded-2xl p-4" style={{ background: "#FDF6EA", border: `1px solid ${C.line}` }}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-black text-lg" style={{ color: C.ink }}>{cl.name}</div>
-                  <Chip color={C.violet}>Join code: {cl.code}</Chip>
+                  <div className="flex items-center gap-2">
+                    <a href={`/api/class-log/pdf?classId=${cl.id}`} className="rounded-lg px-3 py-1.5 text-xs font-extrabold text-white" style={{ background: C.violet }}>
+                      Class log PDF
+                    </a>
+                    <Chip color={C.violet}>Join code: {cl.code}</Chip>
+                  </div>
                 </div>
                 <div className="mt-3 grid gap-2">
                   {cl.students.length === 0 && <div className="text-sm font-bold" style={{ color: C.soft }}>No students joined yet.</div>}
