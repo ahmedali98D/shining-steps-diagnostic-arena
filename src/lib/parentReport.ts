@@ -10,6 +10,7 @@ import { createRequire } from "module";
 import fs from "fs";
 import path from "path";
 import { db } from "@/lib/db";
+import { isPrivateClassCode, respectfulName } from "@/lib/names";
 import { LEVEL_META } from "@/lib/questions/types";
 
 const req = createRequire(import.meta.url);
@@ -118,6 +119,12 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
   const className = enrollment ? `${enrollment.class.name} (${enrollment.class.code})` : "Not placed in a class yet";
   const teacherName = enrollment?.class?.teacher?.name || null;
 
+  // SPECIAL RULE: a student enrolled in a private class (nothing to do with
+  // PCLICK, Inc.) gets a report presented under Mr. Ahmed Ali's own name
+  // only - the header line and the signature drop the company name.
+  const privateStudent = enrollment ? isPrivateClassCode(enrollment.class.code) : false;
+  const centerLine = privateStudent ? "Mr. Ahmed Ali" : "ESL Center at PCLICK, Inc.";
+
   const doc = new PDFDocument({ size: "A4", margin: 0, info: { Title: `Shining Steps Parent Report - ${student.name}`, Author: "Shining Steps" } });
   // Pass font BYTES, never paths: the bundled browser build of fontkit cannot read files from disk.
   const fontBytes = (name: string) => fs.readFileSync(fontPath(name));
@@ -145,7 +152,7 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
   doc.font("N700").fontSize(9).fillColor("#CFE8E3").text("Digital Diagnostic Assessment Platform", 107, 80);
   const today = fmtDate(new Date());
   doc.font("N700").fontSize(10).fillColor("#FFF3D6").text(`Issued ${today}`, PAGE_W - 170, 30, { width: 140, align: "right" });
-  doc.font("N600").fontSize(8).fillColor("#CFE8E3").text("ESL Center at PCLICK, Inc.", PAGE_W - 170, 48, { width: 140, align: "right" });
+  doc.font("N600").fontSize(8).fillColor("#CFE8E3").text(centerLine, PAGE_W - 170, 48, { width: 140, align: "right" });
   doc.font("N600").fontSize(8).fillColor("#CFE8E3").text("Panglao, Bohol, Philippines", PAGE_W - 170, 60, { width: 140, align: "right" });
 
   // ---------- student strip ----------
@@ -154,7 +161,7 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
   y = doc.y + 3;
   const strip = [
     { label: "Class", value: className },
-    { label: "Teacher", value: teacherName || "-" },
+    { label: "Teacher", value: teacherName ? respectfulName(teacherName) : "-" },
     ...(attempt?.finishedAt ? [{ label: "Assessed", value: fmtDate(attempt.finishedAt) }] : []),
   ];
   doc.font("N600").fontSize(8.5).fillColor(SOFT);
@@ -172,7 +179,7 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
     doc.font("B800").fontSize(16).fillColor(INK).text(`${firstName} has not completed a placement assessment yet.`, 64, y + 60, { width: PAGE_W - 128 });
     doc.font("N600").fontSize(10).fillColor(SOFT).text(
       "Once the first full diagnostic is completed, this one-page report will show the ladder level, the four skill pillars, the result band, and the exact book, unit and lesson where lessons should begin.",
-      64, doc.y + 12, { width: PAGE_W - 128 }
+      64, doc.y + 12, { width: PAGE_W - 128, align: "justify" }
     );
     doc.font("N700").fontSize(9).fillColor(SOFT).text("Book the first assessment session with the class teacher.", 64, doc.y + 14, { width: PAGE_W - 128 });
   } else {
@@ -228,7 +235,7 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
     const bc = BAND_COLOR[band.code] || TEAL;
     doc.roundedRect(40, y, PAGE_W - 80, 52, 12).fillAndStroke(BAND_SOFT[band.code] || "#E4F2EE", bc);
     doc.font("N800").fontSize(9).fillColor(bc).text(`RESULT BAND: ${(band.label || band.code).toUpperCase()}`, 56, y + 8);
-    doc.font("N600").fontSize(9.5).fillColor(INK).text(band.message || "", 56, y + 20, { width: PAGE_W - 112, height: 28 });
+    doc.font("N600").fontSize(9.5).fillColor(INK).text(band.message || "", 56, y + 20, { width: PAGE_W - 112, height: 28, align: "justify" });
     y += 52 + 10;
 
     // ---------- start here box ----------
@@ -253,7 +260,7 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
     // persuasive line: why owning this exact book matters
     doc.font("N600").fontSize(8.5).fillColor(SOFT).text(
       "Why this book matters: the Shining Steps books are the ladder itself. Each level continues the one before it and trains all four pillars step by step. With the exact book at home, your child practises the very lessons taught at the center, closes the gaps this report names, and keeps climbing between sessions.",
-      56, y + 66, { width: PAGE_W - 112, height: 32 }
+      56, y + 66, { width: PAGE_W - 112, height: 32, align: "justify" }
     );
     // lessons to revise: wrong placement questions at the start level
     const perQ: { lesson: number; lessonTitle: string; skill: string; level: number; unit: number; correct: boolean }[] = result.perQuestion || [];
@@ -304,7 +311,7 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
       const bits: string[] = [];
       if (strong) bits.push(`Strength seen in the placement: ${strong}`);
       if (weak) bits.push(`Focus for the next weeks: ${weak}`);
-      doc.text(bits.join(". ") + (bits.length === 1 ? "." : ""), 40, y, { width: PAGE_W - 80, height: 20 });
+      doc.text(bits.join(". ") + (bits.length === 1 ? "." : ""), 40, y, { width: PAGE_W - 80, height: 20, align: "justify" });
       y = Math.min(doc.y + 6, y + 22);
     }
 
@@ -312,7 +319,7 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
     if (speaking) {
       const boxTop = y;
       doc.roundedRect(40, boxTop, PAGE_W - 80, 58, 12).fillAndStroke("#F6F2FA", VIOLET);
-      doc.font("N800").fontSize(8.5).fillColor(VIOLET).text(`LIVE SPEAKING INTERVIEW - WITH ${speaking.teacher.name.toUpperCase()}`, 56, boxTop + 6);
+      doc.font("N800").fontSize(8.5).fillColor(VIOLET).text(`LIVE SPEAKING INTERVIEW - WITH ${respectfulName(speaking.teacher.name).toUpperCase()}`, 56, boxTop + 6);
       const crits: [string, number][] = [
         ["Fluency", speaking.fluency],
         ["Pronunciation", speaking.pronunciation],
@@ -360,7 +367,9 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
   const sigY = Math.min(pillTop + pillH + 8, PAGE_H - 20);
   const seg1 = "Shining Steps - Academic Partner: ";
   const seg2 = "Mr. Ahmed Ali";
-  const seg3 = " - ESL Center at PCLICK, Inc., Panglao, Bohol - ahmed@phronesis-studio.com";
+  const seg3 = privateStudent
+    ? " - Panglao, Bohol - ahmed@phronesis-studio.com"
+    : " - ESL Center at PCLICK, Inc., Panglao, Bohol - ahmed@phronesis-studio.com";
   doc.font("N700").fontSize(7.5);
   const w1 = doc.widthOfString(seg1);
   doc.font("N800").fontSize(8);

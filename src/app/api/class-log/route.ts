@@ -1,6 +1,7 @@
 import { requireUser } from "@/lib/session";
 import { ok, handleError } from "@/lib/api";
 import { loadClassLogs } from "@/lib/classLogPdf";
+import { respectfulName } from "@/lib/names";
 
 // Role-aware class log list for the boards: students see the log of the
 // classes they are enrolled in, teachers of the classes they teach, and the
@@ -18,7 +19,7 @@ export async function GET() {
         content: l.content,
         className: l.className,
         classCode: l.classCode,
-        teacherName: l.teacherName,
+        teacherName: respectfulName(l.teacherName),
         createdAt: l.createdAt,
       }))
     );

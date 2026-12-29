@@ -9,6 +9,7 @@ import { createRequire } from "module";
 import fs from "fs";
 import path from "path";
 import { db } from "@/lib/db";
+import { respectfulName, scopeTouchesPrivateClass } from "@/lib/names";
 import type { SessionUser } from "@/lib/session";
 
 const req = createRequire(import.meta.url);
@@ -123,6 +124,15 @@ export async function buildClassLogPdf(user: SessionUser, classId?: string): Pro
   const groups = [...map.values()];
   const scope = groups.length === 1 ? `${groups[0].name} (${groups[0].code})` : `${groups.length} classes`;
 
+  // SPECIAL RULE: when the log touches a private class (nothing to do with
+  // PCLICK, Inc.), the whole document is presented under Mr. Ahmed Ali's own
+  // name only - the center line and the footer drop the company name.
+  const privateScope = scopeTouchesPrivateClass(groups.map((g) => g.code));
+  const centerLine = privateScope ? "Mr. Ahmed Ali" : "ESL Center at PCLICK, Inc.";
+  const footerLine = privateScope
+    ? "Shining Steps Fluency Ladder - Mr. Ahmed Ali"
+    : "Shining Steps Fluency Ladder - ESL Center at PCLICK, Inc.";
+
   const doc = new PDFDocument({
     size: "A4",
     bufferPages: true,
@@ -151,11 +161,11 @@ export async function buildClassLogPdf(user: SessionUser, classId?: string): Pro
   doc.font("N800").fontSize(10).fillColor("#FFF3D6").text("C L A S S   L O G", 107, 60);
   doc.font("N700").fontSize(9).fillColor("#CFE8E3").text("What was taught, session by session", 107, 78);
   doc.font("N700").fontSize(10).fillColor("#FFF3D6").text(`Issued ${fmtDate(new Date())}`, PAGE_W - 190, 24, { width: 150, align: "right" });
-  doc.font("N600").fontSize(8).fillColor("#CFE8E3").text("ESL Center at PCLICK, Inc.", PAGE_W - 190, 44, { width: 150, align: "right" });
+  doc.font("N600").fontSize(8).fillColor("#CFE8E3").text(centerLine, PAGE_W - 190, 44, { width: 150, align: "right" });
   doc.font("N600").fontSize(8).fillColor("#CFE8E3").text("Panglao, Bohol, Philippines", PAGE_W - 190, 56, { width: 150, align: "right" });
 
   // ---------- who and what ----------
-  doc.font("N600").fontSize(9).fillColor(SOFT).text(`Prepared for ${user.name}`, 40, 132, { width: 250 });
+  doc.font("N600").fontSize(9).fillColor(SOFT).text("Prepared for the records of Mr. Ahmed Ali and his students", 40, 132, { width: 240 });
   const sessions = logs.length;
   doc.font("N800").fontSize(9).fillColor(TEAL).text(
     `${groups.length} class${groups.length === 1 ? "" : "es"} - ${sessions} session${sessions === 1 ? "" : "s"} recorded`,
@@ -177,7 +187,7 @@ export async function buildClassLogPdf(user: SessionUser, classId?: string): Pro
 
     for (const row of g.rows) {
       if (doc.y > doc.page.maxY() - 150) doc.addPage();
-      const pill = `${prettyLogDate(row.logDate)}  -  with ${row.teacherName}`;
+      const pill = `${prettyLogDate(row.logDate)}  -  with ${respectfulName(row.teacherName)}`;
       doc.font("N800").fontSize(8.5);
       const pw = doc.widthOfString(pill) + 20;
       const py = doc.y;
@@ -186,7 +196,10 @@ export async function buildClassLogPdf(user: SessionUser, classId?: string): Pro
       doc.x = 40;
       doc.y = py + 28;
       for (const para of row.content.split(/\n+/).map((s) => s.trim()).filter(Boolean)) {
-        doc.font("N600").fontSize(10.5).fillColor(INK).text(para, { width: PAGE_W - 80, lineGap: 2.5 });
+        // Justified, like a professionally typeset record. pdfkit justifies by
+        // stretching the spaces between words only - it never hyphenates or
+        // divides a word across lines, so nothing is ever cut in half.
+        doc.font("N600").fontSize(10.5).fillColor(INK).text(para, { width: PAGE_W - 80, lineGap: 2.5, align: "justify" });
       }
       doc.y += 8;
       doc.moveTo(40, doc.y).lineTo(PAGE_W - 40, doc.y).lineWidth(0.8).strokeColor(LINE).stroke();
@@ -211,7 +224,7 @@ export async function buildClassLogPdf(user: SessionUser, classId?: string): Pro
       doc.font("N700").fontSize(8.5).fillColor("#CFE8E3").text(scope, PAGE_W - 40 - 240, 16, { width: 240, align: "right", lineBreak: false });
     }
     doc.moveTo(40, PAGE_H - 56).lineTo(PAGE_W - 40, PAGE_H - 56).lineWidth(1).strokeColor(LINE).stroke();
-    doc.font("N600").fontSize(8).fillColor(SOFT).text("Shining Steps Fluency Ladder - ESL Center at PCLICK, Inc.", 40, PAGE_H - 48, { lineBreak: false });
+    doc.font("N600").fontSize(8).fillColor(SOFT).text(footerLine, 40, PAGE_H - 48, { lineBreak: false });
     doc.font("N800").fontSize(8).fillColor(TEAL).text(`Page ${i - range.start + 1} of ${range.count}`, PAGE_W - 40 - 90, PAGE_H - 48, { width: 90, align: "right", lineBreak: false });
     doc.page.margins.top = keepTop;
     doc.page.margins.bottom = keepBottom;
