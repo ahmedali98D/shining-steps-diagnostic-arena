@@ -141,6 +141,13 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
   // ---------- page background ----------
   doc.rect(0, 0, PAGE_W, PAGE_H).fill(CREAM);
 
+  // Text height helper for the measured layout below.
+  const measure = (text: string, font: string, size: number, width: number) => {
+    if (!text) return 0;
+    doc.font(font).fontSize(size);
+    return doc.heightOfString(text, { width });
+  };
+
   // ---------- header band ----------
   doc.rect(0, 0, PAGE_W, 112).fill(TEAL);
   doc.save();
@@ -174,14 +181,21 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
   y += 12;
 
   if (!attempt || !result) {
-    // graceful no-assessment page
-    doc.roundedRect(40, y + 30, PAGE_W - 80, 210, 16).fillAndStroke("#FDF6EA", LINE);
-    doc.font("B800").fontSize(16).fillColor(INK).text(`${firstName} has not completed a placement assessment yet.`, 64, y + 60, { width: PAGE_W - 128 });
-    doc.font("N600").fontSize(10).fillColor(SOFT).text(
-      "Once the first full diagnostic is completed, this one-page report will show the ladder level, the four skill pillars, the result band, and the exact book, unit and lesson where lessons should begin.",
-      64, doc.y + 12, { width: PAGE_W - 128, align: "justify" }
-    );
-    doc.font("N700").fontSize(9).fillColor(SOFT).text("Book the first assessment session with the class teacher.", 64, doc.y + 14, { width: PAGE_W - 128 });
+    // graceful no-assessment page - the box is sized to its measured text
+    const t1 = `${firstName} has not completed a placement assessment yet.`;
+    const t2 = "Once the first full diagnostic is completed, this one-page report will show the ladder level, the four skill pillars, the result band, and the exact book, unit and lesson where lessons should begin.";
+    const t3 = "Book the first assessment session with the class teacher.";
+    const h1 = measure(t1, "B800", 16, PAGE_W - 128);
+    const h2 = measure(t2, "N600", 10, PAGE_W - 128);
+    const h3 = measure(t3, "N700", 9, PAGE_W - 128);
+    const boxH = 30 + h1 + 12 + h2 + 14 + h3 + 26;
+    doc.roundedRect(40, y + 30, PAGE_W - 80, boxH, 16).fillAndStroke("#FDF6EA", LINE);
+    let ty = y + 30 + 30;
+    doc.font("B800").fontSize(16).fillColor(INK).text(t1, 64, ty, { width: PAGE_W - 128 });
+    ty += h1 + 12;
+    doc.font("N600").fontSize(10).fillColor(SOFT).text(t2, 64, ty, { width: PAGE_W - 128, align: "justify" });
+    ty += h2 + 14;
+    doc.font("N700").fontSize(9).fillColor(SOFT).text(t3, 64, ty, { width: PAGE_W - 128 });
   } else {
     const overall = result.overallLevel ?? attempt.overallLevel ?? 0;
     const rounded = Math.round(overall);
@@ -192,10 +206,98 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
     const bookName = meta?.name || "";
     const bookTitle = meta?.bookTitle || "";
 
+    // ---------- measure everything first, then draw ----------
+    // Every box below is sized from the real measured height of its text, so
+    // a sentence can never overflow its container or be hidden by the box
+    // drawn after it. When the measured content would reach the footer, the
+    // layout tightens gently instead of clipping anything.
+    const metaText = meta ? `${meta.name} (${meta.bookTitle}) - CEFR ${meta.cefr}` : "";
+    const metaH = measure(metaText, "N700", 9, PAGE_W - 80);
+
+    const bandMsg = band.message || "";
+    const msgH = measure(bandMsg, "N600", 9.5, PAGE_W - 112);
+
+    const bookLine = su
+      ? `Book: ${LEVEL_META[Math.min(8, Math.max(0, su.level))] ? `${LEVEL_META[Math.min(8, Math.max(0, su.level))].name} (${LEVEL_META[Math.min(8, Math.max(0, su.level))].bookTitle})` : `Level ${su.level}`}`
+      : `Book: ${bookName} (${bookTitle})`;
+    const hBook = measure(bookLine, "B800", 13, PAGE_W - 112);
+    const unitLine = su ? `Unit ${su.unit}: ${su.unitTitle}` : "Start from the beginning of this level with the class teacher.";
+    const hUnit = measure(unitLine, "N700", 10, PAGE_W - 112);
+    const lessonLine = su ? `Start from Lesson ${su.lesson}: ${su.lessonTitle}` : "";
+    const hLesson = lessonLine ? measure(lessonLine, "N700", 10, PAGE_W - 112) : 0;
+    const WHY = "Why this book matters: the Shining Steps books are the ladder itself. Each level continues the one before it and trains all four pillars step by step. With the exact book at home, your child practises the very lessons taught at the center, closes the gaps this report names, and keeps climbing between sessions.";
+    const hWhy = measure(WHY, "N600", 8.5, PAGE_W - 112);
+    const perQ: { lesson: number; lessonTitle: string; skill: string; level: number; unit: number; correct: boolean }[] = result.perQuestion || [];
+    const targetLevel = su ? su.level : rounded;
+    const wrong = perQ.filter((q) => !q.correct && q.level === targetLevel);
+    const seen = new Set<string>();
+    const revise: string[] = [];
+    for (const q of wrong) {
+      const key = `U${q.unit}-L${q.lesson}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      revise.push(`Lesson ${q.lesson}: ${q.lessonTitle} (${SKILL_LABEL[q.skill] || q.skill})`);
+      if (revise.length >= 3) break;
+    }
+    const reviseLine = revise.length > 0 ? `Lessons to revise first: ${revise.join(" | ")}` : "";
+    const hRev = reviseLine ? measure(reviseLine, "N700", 8, PAGE_W - 112) : 0;
+
+    const skills: { skill: string; accuracy: number; continuous: number; source: string; assessedBy?: string; strongTopic?: string; weakTopic?: string }[] = result.skills || [];
+    const strong = skills.map((s) => s.strongTopic).find(Boolean);
+    const weak = skills.map((s) => s.weakTopic).find(Boolean);
+    const strongBits: string[] = [];
+    if (strong) strongBits.push(`Strength seen in the placement: ${strong}`);
+    if (weak) strongBits.push(`Focus for the next weeks: ${weak}`);
+    const strongText = strongBits.length ? strongBits.join(". ") + (strongBits.length === 1 ? "." : "") : "";
+    const strongH = strongText ? measure(strongText, "N700", 8.5, PAGE_W - 80) : 0;
+
+    let noteText = "";
+    let noteH = 0;
+    if (speaking && speaking.notes) {
+      noteText = speaking.notes.length > 240 ? `${speaking.notes.slice(0, 237)}...` : speaking.notes;
+      noteH = measure(noteText, "N600", 7, PAGE_W - 250);
+    }
+
+    // Box sizing as functions of the current squeeze level. Every box is
+    // sized to its measured text; only the breathing paddings ever shrink.
+    interface Squeeze {
+      rungH: number; rowH: number; gapB: number; gapS: number; gapK: number; gapStr: number;
+      speakPad: number; bandPad: number; startPad: number; whyPad: number; unitPad: number;
+      labelGap: number; topPad: number;
+    }
+    const bandHOf = (p: Squeeze) => Math.max(46, 20 + msgH + p.bandPad);
+    const startHOf = (p: Squeeze) =>
+      p.topPad + 11 + p.labelGap + hBook + p.unitPad + hUnit + (lessonLine ? 2 + hLesson : 0)
+      + p.whyPad + hWhy + (reviseLine ? 6 + hRev : 0) + p.startPad;
+    const speakHOf = (p: Squeeze) => (noteText ? Math.max(58, 42 + noteH + p.speakPad) : 58);
+
+    // Fit the one page: squeeze continuously by exactly the overflow amount,
+    // so the content ends just above the footer instead of colliding with it.
+    const FOOTER_TOP = PAGE_H - 96 - 6;
+    const est = (p: Squeeze) => {
+      const ltY = y + 2;
+      const base = ltY + 12 + 10 * p.rungH;
+      let yy = base + 12 + metaH + 6;
+      yy += bandHOf(p) + p.gapB;
+      yy += startHOf(p) + p.gapS;
+      yy += 14 + skills.length * p.rowH + 2;
+      if (strongText) yy += strongH + p.gapStr;
+      if (speaking) yy += speakHOf(p) + p.gapK;
+      return yy;
+    };
+    const BASE: Squeeze = { rungH: 12, rowH: 23, gapB: 10, gapS: 12, gapK: 8, gapStr: 6, speakPad: 8, bandPad: 10, startPad: 12, whyPad: 10, unitPad: 8, labelGap: 4, topPad: 8 };
+    const GIVE = 79; // total points the squeeze can reclaim at t = 1
+    const t = Math.max(0, Math.min(1, (est(BASE) - FOOTER_TOP) / GIVE));
+    const P: Squeeze = {
+      rungH: 12 - 2 * t, rowH: 23 - 4 * t, gapB: 10 - 5 * t, gapS: 12 - 7 * t, gapK: 8 - 4 * t,
+      gapStr: 6 - 4 * t, speakPad: 8 - 4 * t, bandPad: 10 - 4 * t, startPad: 12 - 4 * t,
+      whyPad: 10 - 4 * t, unitPad: 8 - 3 * t, labelGap: 4 - 2 * t, topPad: 8 - 2 * t,
+    };
+
     // ---------- ladder (left) ----------
     const ladderTitleY = y + 2;
     doc.font("N800").fontSize(9).fillColor(SOFT).text(`THE FLUENCY LADDER - WHERE ${firstName.toUpperCase()} STANDS`, 40, ladderTitleY);
-    const rungH = 12;
+    const rungH = P.rungH;
     const ladderBase = ladderTitleY + 12 + 10 * rungH;
     const rungW = 168;
     const advance = 11.5;
@@ -212,10 +314,9 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
       }
       doc.font("N800").fontSize(8).fillColor(reached ? INK : "#B9A98F").text(`L${i}`, 46, ry + 0.5, { width: 16, align: "right" });
     }
-    doc.font("N700").fontSize(9).fillColor(SOFT).text(
-      `${meta ? `${meta.name} (${meta.bookTitle}) - CEFR ${meta.cefr}` : ""}`,
-      40, ladderBase + 12, { width: 300 }
-    );
+    // Full width and measured: the CEFR line can never be wrapped into the
+    // band box below it again.
+    doc.font("N700").fontSize(9).fillColor(SOFT).text(metaText, 40, ladderBase + 12, { width: PAGE_W - 80 });
 
     // ---------- level card (right) ----------
     const rx0 = 356;
@@ -229,96 +330,69 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
       rx0 + 18, ladderTitleY + 72, { width: 170 }
     );
 
-    y = ladderBase + 28;
+    y = ladderBase + 12 + metaH + 6;
 
-    // ---------- band box ----------
+    // ---------- band box (sized to its message) ----------
+    const bandH = bandHOf(P);
     const bc = BAND_COLOR[band.code] || TEAL;
-    doc.roundedRect(40, y, PAGE_W - 80, 52, 12).fillAndStroke(BAND_SOFT[band.code] || "#E4F2EE", bc);
+    doc.roundedRect(40, y, PAGE_W - 80, bandH, 12).fillAndStroke(BAND_SOFT[band.code] || "#E4F2EE", bc);
     doc.font("N800").fontSize(9).fillColor(bc).text(`RESULT BAND: ${(band.label || band.code).toUpperCase()}`, 56, y + 8);
-    doc.font("N600").fontSize(9.5).fillColor(INK).text(band.message || "", 56, y + 20, { width: PAGE_W - 112, height: 28, align: "justify" });
-    y += 52 + 10;
+    doc.font("N600").fontSize(9.5).fillColor(INK).text(bandMsg, 56, y + 20, { width: PAGE_W - 112, align: "justify" });
+    y += bandH + P.gapB;
 
-    // ---------- start here box ----------
-    const boxH = 130;
-    doc.roundedRect(40, y, PAGE_W - 80, boxH, 12).fillAndStroke("#FFF3D6", AMBER_DARK);
-    doc.font("N800").fontSize(9).fillColor(AMBER_DARK).text("WHERE TO START THE BOOKS", 56, y + 8);
-    doc.font("B800").fontSize(13).fillColor(INK).text(
-      su
-        ? `Book: ${LEVEL_META[Math.min(8, Math.max(0, su.level))] ? `${LEVEL_META[Math.min(8, Math.max(0, su.level))].name} (${LEVEL_META[Math.min(8, Math.max(0, su.level))].bookTitle})` : `Level ${su.level}`}`
-        : `Book: ${bookName} (${bookTitle})`,
-      56, y + 22, { width: PAGE_W - 112 }
-    );
-    let sy = y + 38;
-    doc.font("N700").fontSize(10).fillColor(INK);
-    if (su) {
-      doc.text(`Unit ${su.unit}: ${su.unitTitle}`, 56, sy, { width: PAGE_W - 112 });
-      sy += 13;
-      doc.text(`Start from Lesson ${su.lesson}: ${su.lessonTitle}`, 56, sy, { width: PAGE_W - 112 });
-    } else {
-      doc.text("Start from the beginning of this level with the class teacher.", 56, sy, { width: PAGE_W - 112 });
+    // ---------- start here box (sized to its lines) ----------
+    const startH = startHOf(P);
+    doc.roundedRect(40, y, PAGE_W - 80, startH, 12).fillAndStroke("#FFF3D6", AMBER_DARK);
+    let sy = y + P.topPad;
+    doc.font("N800").fontSize(9).fillColor(AMBER_DARK).text("WHERE TO START THE BOOKS", 56, sy);
+    sy += 11 + P.labelGap;
+    doc.font("B800").fontSize(13).fillColor(INK).text(bookLine, 56, sy, { width: PAGE_W - 112 });
+    sy += hBook + P.unitPad;
+    doc.font("N700").fontSize(10).fillColor(INK).text(unitLine, 56, sy, { width: PAGE_W - 112 });
+    if (lessonLine) {
+      sy += hUnit + 2;
+      doc.text(lessonLine, 56, sy, { width: PAGE_W - 112 });
+      sy += hLesson;
     }
-    // persuasive line: why owning this exact book matters
-    doc.font("N600").fontSize(8.5).fillColor(SOFT).text(
-      "Why this book matters: the Shining Steps books are the ladder itself. Each level continues the one before it and trains all four pillars step by step. With the exact book at home, your child practises the very lessons taught at the center, closes the gaps this report names, and keeps climbing between sessions.",
-      56, y + 66, { width: PAGE_W - 112, height: 32, align: "justify" }
-    );
-    // lessons to revise: wrong placement questions at the start level
-    const perQ: { lesson: number; lessonTitle: string; skill: string; level: number; unit: number; correct: boolean }[] = result.perQuestion || [];
-    const targetLevel = su ? su.level : rounded;
-    const wrong = perQ.filter((q) => !q.correct && q.level === targetLevel);
-    const seen = new Set<string>();
-    const revise: string[] = [];
-    for (const q of wrong) {
-      const key = `U${q.unit}-L${q.lesson}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      revise.push(`Lesson ${q.lesson}: ${q.lessonTitle} (${SKILL_LABEL[q.skill] || q.skill})`);
-      if (revise.length >= 3) break;
+    sy += P.whyPad;
+    doc.font("N600").fontSize(8.5).fillColor(SOFT).text(WHY, 56, sy, { width: PAGE_W - 112, align: "justify" });
+    if (reviseLine) {
+      sy += hWhy + 6;
+      doc.font("N700").fontSize(8).fillColor(AMBER_DARK).text(reviseLine, 56, sy, { width: PAGE_W - 112 });
     }
-    if (revise.length > 0) {
-      doc.font("N700").fontSize(8).fillColor(AMBER_DARK).text(
-        `Lessons to revise first: ${revise.join(" | ")}`,
-        56, y + 100, { width: PAGE_W - 112, height: 22 }
-      );
-    }
-    y += boxH + 12;
+    y += startH + P.gapS;
 
     // ---------- skill pillars ----------
     doc.font("N800").fontSize(9).fillColor(SOFT).text("THE FOUR SKILL PILLARS", 40, y);
     y += 14;
-    const skills: { skill: string; accuracy: number; continuous: number; source: string; assessedBy?: string; strongTopic?: string; weakTopic?: string }[] = result.skills || [];
     for (const sk of skills) {
       const color = SKILL_COLOR[sk.skill] || TEAL;
-      doc.roundedRect(40, y, 108, 20, 8).fill(SKILL_SOFT[sk.skill] || "#E4F2EE");
-      doc.font("N800").fontSize(9.5).fillColor(color).text(SKILL_LABEL[sk.skill] || sk.skill, 48, y + 5);
+      const pillH = Math.min(20, P.rowH);
+      doc.roundedRect(40, y, 108, pillH, 8).fill(SKILL_SOFT[sk.skill] || "#E4F2EE");
+      doc.font("N800").fontSize(9.5).fillColor(color).text(SKILL_LABEL[sk.skill] || sk.skill, 48, y + (pillH >= 20 ? 5 : 4));
       const isSpeakingLive = sk.skill === "speaking" && sk.source === "teacher";
       const pct = Math.round((sk.accuracy || 0) * 100);
-      doc.roundedRect(158, y + 5.5, 240, 9, 4.5).fill("#EFE3D3");
-      doc.roundedRect(158, y + 5.5, Math.max(6, (240 * Math.min(100, pct)) / 100), 9, 4.5).fill(color);
+      doc.roundedRect(158, y + (pillH >= 20 ? 5.5 : 4.5), 240, 9, 4.5).fill("#EFE3D3");
+      doc.roundedRect(158, y + (pillH >= 20 ? 5.5 : 4.5), Math.max(6, (240 * Math.min(100, pct)) / 100), 9, 4.5).fill(color);
       doc.font("N800").fontSize(9.5).fillColor(INK).text(
         isSpeakingLive ? `L${sk.continuous} (live interview)` : `${pct}% - L${sk.continuous}`,
-        406, y + 4.5, { width: 150, align: "right" }
+        406, y + (pillH >= 20 ? 4.5 : 3.5), { width: 150, align: "right" }
       );
-      y += 23;
+      y += P.rowH;
     }
     y += 2;
 
-    // strengths / focus on one compact line
-    const strong = skills.map((s) => s.strongTopic).find(Boolean);
-    const weak = skills.map((s) => s.weakTopic).find(Boolean);
-    if (strong || weak) {
-      doc.font("N700").fontSize(8.5).fillColor(SOFT);
-      const bits: string[] = [];
-      if (strong) bits.push(`Strength seen in the placement: ${strong}`);
-      if (weak) bits.push(`Focus for the next weeks: ${weak}`);
-      doc.text(bits.join(". ") + (bits.length === 1 ? "." : ""), 40, y, { width: PAGE_W - 80, height: 20, align: "justify" });
-      y = Math.min(doc.y + 6, y + 22);
+    // strengths / focus line, measured and uncapped
+    if (strongText) {
+      doc.font("N700").fontSize(8.5).fillColor(SOFT).text(strongText, 40, y, { width: PAGE_W - 80, align: "justify" });
+      y += strongH + P.gapStr;
     }
 
-    // ---------- speaking interview ----------
+    // ---------- speaking interview (box grows with the notes) ----------
     if (speaking) {
       const boxTop = y;
-      doc.roundedRect(40, boxTop, PAGE_W - 80, 58, 12).fillAndStroke("#F6F2FA", VIOLET);
+      const speakH = speakHOf(P);
+      doc.roundedRect(40, boxTop, PAGE_W - 80, speakH, 12).fillAndStroke("#F6F2FA", VIOLET);
       doc.font("N800").fontSize(8.5).fillColor(VIOLET).text(`LIVE SPEAKING INTERVIEW - WITH ${respectfulName(speaking.teacher.name).toUpperCase()}`, 56, boxTop + 6);
       const crits: [string, number][] = [
         ["Fluency", speaking.fluency],
@@ -335,11 +409,10 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
         doc.font("N800").fontSize(9).fillColor(VIOLET).text(`${val}/4`, cx, boxTop + 29, { width: cw });
       });
       doc.font("N800").fontSize(10).fillColor(INK).text(`Speaking level L${speaking.level}`, 56, boxTop + 42, { width: 150 });
-      if (speaking.notes) {
-        const note = speaking.notes.length > 110 ? `${speaking.notes.slice(0, 107)}...` : speaking.notes;
-        doc.font("N600").fontSize(7).fillColor(SOFT).text(note, 210, boxTop + 42, { width: PAGE_W - 250, height: 14 });
+      if (noteText) {
+        doc.font("N600").fontSize(7).fillColor(SOFT).text(noteText, 210, boxTop + 42, { width: PAGE_W - 250 });
       }
-      y = boxTop + 58 + 8;
+      y = boxTop + speakH + P.gapK;
     }
   }
 
