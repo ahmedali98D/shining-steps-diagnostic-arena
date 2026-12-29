@@ -158,7 +158,7 @@ export async function buildClassLogPdf(user: SessionUser, classId?: string): Pro
   doc.font("N600").fontSize(9).fillColor(SOFT).text(`Prepared for ${user.name}`, 40, 132, { width: 250 });
   const sessions = logs.length;
   doc.font("N800").fontSize(9).fillColor(TEAL).text(
-    `${scope} - ${sessions} session${sessions === 1 ? "" : "s"} recorded`,
+    `${groups.length} class${groups.length === 1 ? "" : "es"} - ${sessions} session${sessions === 1 ? "" : "s"} recorded`,
     PAGE_W - 40 - 270, 132, { width: 270, align: "right" }
   );
 
