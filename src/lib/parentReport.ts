@@ -155,7 +155,9 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
   doc.path(STAR_PATH).fill(AMBER);
   doc.restore();
   doc.font("B800").fontSize(25).fillColor("#FFFFFF").text("Shining Steps", 106, 26);
-  doc.font("N800").fontSize(10).fillColor("#FFF3D6").text("P A R E N T   P R O G R E S S   R E P O R T", 107, 62);
+  // Adult private students get the plain Progress Report title; the family
+  // wording below switches with the same rule.
+  doc.font("N800").fontSize(10).fillColor("#FFF3D6").text(privateStudent ? "P R O G R E S S   R E P O R T" : "P A R E N T   P R O G R E S S   R E P O R T", 107, 62);
   doc.font("N700").fontSize(9).fillColor("#CFE8E3").text("Digital Diagnostic Assessment Platform", 107, 80);
   const today = fmtDate(new Date());
   doc.font("N700").fontSize(10).fillColor("#FFF3D6").text(`Issued ${today}`, PAGE_W - 170, 30, { width: 140, align: "right" });
@@ -225,7 +227,9 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
     const hUnit = measure(unitLine, "N700", 10, PAGE_W - 112);
     const lessonLine = su ? `Start from Lesson ${su.lesson}: ${su.lessonTitle}` : "";
     const hLesson = lessonLine ? measure(lessonLine, "N700", 10, PAGE_W - 112) : 0;
-    const WHY = "Why this book matters: the Shining Steps books are the ladder itself. Each level continues the one before it and trains all four pillars step by step. With the exact book at home, your child practises the very lessons taught at the center, closes the gaps this report names, and keeps climbing between sessions.";
+    const WHY = privateStudent
+      ? "Why this book matters: the Shining Steps books are the ladder itself. Each level continues the one before it and trains all four pillars step by step. With the exact book at home, you practise the very lessons taught in your sessions, close the gaps this report names, and keep climbing between classes."
+      : "Why this book matters: the Shining Steps books are the ladder itself. Each level continues the one before it and trains all four pillars step by step. With the exact book at home, your child practises the very lessons taught at the center, closes the gaps this report names, and keeps climbing between sessions.";
     const hWhy = measure(WHY, "N600", 8.5, PAGE_W - 112);
     const perQ: { lesson: number; lessonTitle: string; skill: string; level: number; unit: number; correct: boolean }[] = result.perQuestion || [];
     const targetLevel = su ? su.level : rounded;
@@ -421,7 +425,9 @@ export async function buildParentReport(studentId: string): Promise<ReportPayloa
   doc.moveTo(40, footerY).lineTo(PAGE_W - 40, footerY).lineWidth(1).strokeColor(LINE).stroke();
 
   doc.font("N600").fontSize(7.5).fillColor(SOFT).text(
-    "Prepared for the family by the Shining Steps Digital Diagnostic Assessment Platform. Reading this report together with your child's teacher is the best next step.",
+    privateStudent
+      ? "Prepared for the records of Mr. Ahmed Ali and his students by the Shining Steps Digital Diagnostic Assessment Platform. Reading this report together with your teacher is the best next step."
+      : "Prepared for the family by the Shining Steps Digital Diagnostic Assessment Platform. Reading this report together with your child's teacher is the best next step.",
     40, footerY + 6, { width: PAGE_W - 80, align: "center" }
   );
 
